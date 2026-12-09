@@ -1,0 +1,36 @@
+\use[module=packages.lilypond]
+\set[parameter=document.parindent,value=0pt]
+
+\font[size=16pt]{SILE et LilyPond}
+\skip[height=6pt]
+
+Ceci est un document SILE ordinaire, avec de la musique LilyPond au milieu
+du texte. Un court fragment en ligne : \lilypond{\relative c' \{ c4 d e f g1 \}}
+reprend ensuite le fil du paragraphe.
+
+\skip[height=10pt]
+Un bloc multi-systèmes, découpé en systèmes insérés séparément (ils peuvent
+donc se répartir sur plusieurs pages) :
+
+\begin{lilypond}
+\relative c' \{
+  \key c \major
+  \time 4/4
+  c4 c c d e e d2
+  c4 c c d e e d2
+  d4 d d d e f g2
+  e4 e e e d d c2
+  c4 c c d e e d2
+  c4 c c d e e d2
+  d4 d d d e f g2
+  e4 e e e d d c2
+\}
+\end{lilypond}
+
+\skip[height=10pt]
+Et un fichier LilyPond externe, inséré avec la commande \code{lilypondfile} :
+
+\lilypondfile[systemspacing=8pt]{examples/air.ly}
+
+\skip[height=10pt]
+Fin du document.

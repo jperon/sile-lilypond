@@ -1,0 +1,152 @@
+# sile-lilypond
+
+Un paquet [SILE](https://sile-typesetter.org/) pour insérer de la musique
+[LilyPond](https://lilypond.org/) dans un document, dans l'esprit de
+`lyluatex` pour LuaLaTeX — mais **sans aucune dépendance à TeX, LaTeX ou
+TeX Live**. Seuls SILE et LilyPond (et éventuellement `gs`, utilisé en
+interne par LilyPond) sont nécessaires.
+
+Testé avec SILE 0.15.13 (LuaJIT) et LilyPond 2.27.
+
+## Installation
+
+Le paquet se charge avec :
+
+```
+\use[module=packages.lilypond]
+```
+
+SILE doit pouvoir trouver le dossier `packages/lilypond/`. Le plus simple
+est de pointer `SILE_PATH` vers la racine de ce dépôt :
+
+```
+SILE_PATH=/chemin/vers/sile-lilypond sile mon-document.sil
+```
+
+ou, pour une installation durable, de copier `packages/lilypond` dans un
+répertoire de votre choix (par exemple `~/.local/share/sile/packages/`)
+et d'ajouter ce répertoire à `SILE_PATH` :
+
+```
+mkdir -p ~/.local/share/sile/packages
+cp -r packages/lilypond ~/.local/share/sile/packages/
+export SILE_PATH=~/.local/share/sile
+```
+
+## Commandes
+
+```
+\lilypond[options]{code}
+\begin[options]{lilypond}
+  code
+\end{lilypond}
+\lilypondfile[options]{chemin/vers/fichier.ly}
+\lilypondsetup[options]
+```
+
+- `\lilypond{...}` insère un court fragment, en ligne par défaut (comme
+  `\lilypond` de lyluatex). `inline=false` ou `insert=systems` force
+  l'insertion en bloc.
+- `\begin{lilypond}...\end{lilypond}` insère un bloc, découpé en systèmes
+  (voir plus bas).
+- `\lilypondfile{...}` lit le code dans un fichier LilyPond.
+- `\lilypondsetup[...]` change les réglages globaux (voir la liste des
+  options ci-dessous).
+
+Si le code contient déjà `\score` ou `\book` (ou avec l'option
+`fullpage=true`), il est passé tel quel à LilyPond : aucun préambule,
+aucune largeur de ligne ni taille de portée ne sont ajoutés.
+
+## Insertion
+
+Chaque partition est compilée en **un PDF par système** (comme
+`lilypond-book`), puis chaque système est inséré comme une boîte verticale
+séparée : SILE peut donc couper la page entre deux systèmes. L'espace
+vertical entre systèmes est réglé par `systemspacing` (défaut `12pt`).
+
+Modes (`insert`) :
+
+- `systems` (défaut pour `\begin{lilypond}` et `\lilypondfile`) : un
+  système par boîte, avec `systemspacing` entre les systèmes.
+- `inline` (défaut pour `\lilypond`) : les systèmes sont insérés dans la
+  ligne courante, sans saut de paragraphe.
+- `fullpage` : la partition est mise en page par LilyPond (pages entières)
+  et chaque page est insérée sur une page du document, mise à l'échelle
+  pour tenir dans le cadre.
+
+## Options
+
+Les options se donnent entre crochets, avec `=valeur` (SILE 0.15 ne
+transmet pas le contenu après une option nue : écrire `inline=true`, pas
+`inline`). Elles écrasent les réglages globaux du même nom.
+
+| Option | Défaut | Effet |
+| --- | --- | --- |
+| `staffsize` | `20` | taille de portée (`#(set-global-staff-size N)`) |
+| `linewidth` | largeur du cadre courant | largeur de ligne passée à LilyPond |
+| `indent` | `0pt` | indentation des systèmes |
+| `inline` | `false` | insère dans la ligne courante |
+| `fullpage` | `false` | compile et insère des pages entières |
+| `insert` | `systems` | `systems`, `inline` ou `fullpage` |
+| `systemspacing` | `12pt` | espace vertical entre systèmes |
+| `tmpdir` | `tmp-ly` | répertoire du cache de compilation |
+| `program` | `lilypond` | exécutable LilyPond |
+| `nocache` | `false` | force la recompilation |
+
+Les réglages globaux correspondants s'appellent `lilypond.staffsize`,
+`lilypond.linewidth`, `lilypond.indent`, `lilypond.inline`,
+`lilypond.fullpage`, `lilypond.insert`, `lilypond.systemspacing`,
+`lilypond.tmpdir`, `lilypond.program` et `lilypond.nocache`. On les change
+avec `\set[parameter=...,value=...]` ou `\lilypondsetup[...]`.
+
+## Cache
+
+Les partitions compilées sont stockées dans `tmp-ly/` (option `tmpdir`),
+sous un nom calculé par empreinte du code LilyPond complet et des options
+qui l'influencent. Si les PDF correspondants existent déjà, LilyPond n'est
+pas relancé. `nocache=true` force la recompilation ; `tmpdir=autre` change
+de cache.
+
+## Écrire du code LilyPond
+
+`\lilypond` et `\begin{lilypond}` sont du contenu SILE : il est analysé
+comme du SIL avant d'être transmis à LilyPond. En pratique :
+
+- les accolades de groupement doivent être échappées : `\{ ... \}` ;
+- les commentaires `%` sont considérés comme des commentaires SILE et
+  disparaissent ;
+- une barre oblique inverse suivie d'une commande LilyPond (`\relative`,
+  `\clef`, ...) est reconstruite telle quelle.
+
+Pour du code totalement littéral, utiliser `\lilypondfile` ou
+l'environnement brut :
+
+```
+\begin[type=lilypond]{raw}
+\relative c' { c4 d e f % commentaire LilyPond
+  g a b c }
+\end{raw}
+```
+
+Dans ce cas `{ ... }` et `%` gardent leur sens LilyPond.
+
+## Exemple
+
+`examples/demo.sil` montre un fragment en ligne, un bloc multi-systèmes et
+un `\lilypondfile` :
+
+```
+make demo
+```
+
+ou directement :
+
+```
+SILE_PATH=$PWD sile examples/demo.sil
+```
+
+Le PDF produit est `examples/demo.pdf`.
+
+## Licence
+
+MIT, voir `LICENSE`.

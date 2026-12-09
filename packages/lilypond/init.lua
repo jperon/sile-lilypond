@@ -220,6 +220,13 @@ local function collectOutputs (prefix)
 end
 
 local function compile (code, opts)
+   if code:match("^%s*$") then
+      SU.error(table.concat({
+         "Empty LilyPond code.",
+         "Note: this SILE version does not pass braced content after a bare option;",
+         "write [inline=true] or [fullpage=true] instead of [inline] or [fullpage].",
+      }, "\n"))
+   end
    ensureDir(opts.tmpdir)
    local source = lilypondSource(code, opts)
    local digest = hashString(source)
@@ -272,28 +279,48 @@ end
 -- Insertion
 -- ---------------------------------------------------------------------------
 
-local function imageWidth (src, maxWidth)
-   local ok, width = pcall(function ()
-      local w = SILE.outputter:getImageSize(src, 1)
-      return w
+local function imageDimensions (src)
+   local ok, width, height = pcall(function ()
+      return SILE.outputter:getImageSize(src, 1)
    end)
-   if not ok or not width or width <= 0 then return maxWidth end
-   if maxWidth and width > maxWidth then return maxWidth end
-   return width
+   if not ok or not width then return nil end
+   return width, height
+end
+
+local function fittedWidth (src, maxWidth, maxHeight)
+   local width, height = imageDimensions(src)
+   if not width then return maxWidth end
+   local scale = 1
+   if maxWidth and width > maxWidth then
+      scale = math.min(scale, maxWidth / width)
+   end
+   if maxHeight and height > maxHeight then
+      scale = math.min(scale, maxHeight / height)
+   end
+   return width * scale
 end
 
 local function insertImages (files, opts)
    if opts.insert == "inline" then
       for i, src in ipairs(files) do
-         local width = imageWidth(src, opts.linewidth)
+         local width = fittedWidth(src, opts.linewidth)
          SILE.call("img", { src = src, width = ("%.4fpt"):format(width) })
          if i < #files then
             SILE.typesetter:pushGlue(SILE.types.length("0.5em"))
          end
       end
    elseif opts.insert == "fullpage" then
+      local frame = SILE.typesetter.frame
+      local available = frame and frame:getTargetLength():tonumber() or nil
+      local leading = SILE.settings:get("document.baselineskip")
+      if available and leading then
+         available = available - leading.height:tonumber()
+      end
       for _, src in ipairs(files) do
-         SILE.call("img", { src = src, width = ("%.4fpt"):format(opts.linewidth) })
+         local width = fittedWidth(src, opts.linewidth, available)
+         SILE.typesetter:leaveHmode()
+         if SILE.Commands["eject"] then SILE.call("eject") end
+         SILE.call("img", { src = src, width = ("%.4fpt"):format(width) })
          SILE.typesetter:leaveHmode()
          if SILE.Commands["eject"] then
             SILE.call("eject")
@@ -304,7 +331,7 @@ local function insertImages (files, opts)
    else
       SILE.typesetter:leaveHmode()
       for i, src in ipairs(files) do
-         local width = imageWidth(src, opts.linewidth)
+         local width = fittedWidth(src, opts.linewidth)
          SILE.call("img", { src = src, width = ("%.4fpt"):format(width) })
          SILE.typesetter:leaveHmode()
          if i < #files then
@@ -318,7 +345,7 @@ end
 -- Options
 -- ---------------------------------------------------------------------------
 
-local function resolveOptions (options)
+local function resolveOptions (options, defaultInline)
    local function setting (name)
       return SILE.settings:get("lilypond." .. name)
    end
@@ -349,8 +376,12 @@ local function resolveOptions (options)
    opts.nocache = SU.boolean(options.nocache, setting("nocache"))
 
    local insert = options.insert or setting("insert")
-   if SU.boolean(options.inline, false) then insert = "inline" end
-   if SU.boolean(options.fullpage, false) then insert = "fullpage" end
+   if SU.boolean(options.inline, setting("inline")) then insert = "inline" end
+   if SU.boolean(options.fullpage, setting("fullpage")) then insert = "fullpage" end
+   if defaultInline and not options.insert and options.inline == nil and options.fullpage == nil
+      and not setting("fullpage") then
+      insert = "inline"
+   end
    opts.insert = insert
    opts.fullpage = (insert == "fullpage")
 
@@ -432,7 +463,8 @@ end
 function package:registerCommands ()
    self:registerCommand("lilypond", function (options, content)
       local code = astToSource(content)
-      local opts = resolveOptions(options)
+      local defaultInline = content.id ~= "environment"
+      local opts = resolveOptions(options, defaultInline)
       insertImages(compile(code, opts), opts)
    end, "Typeset a LilyPond music fragment")
 
