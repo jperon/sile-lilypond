@@ -53,9 +53,14 @@ export SILE_PATH=~/.local/share/sile
 - `\lilypondsetup[...]` change les réglages globaux (voir la liste des
   options ci-dessous).
 
-Si le code contient déjà `\score` ou `\book` (ou avec l'option
-`fullpage=true`), il est passé tel quel à LilyPond : aucun préambule,
-aucune largeur de ligne ni taille de portée ne sont ajoutés.
+Seul `fullpage=true` passe le code tel quel à LilyPond. Un fichier complet
+(contenant un bloc `\score` ou `\book`) reçoit lui aussi le préambule, la
+taille de portée et le bloc `\paper` (largeur de ligne = largeur du cadre,
+indentation) : il est donc gravé à la largeur du cadre, pas à une largeur
+A4 par défaut. Un bloc `\paper` présent dans le fichier utilisateur, placé
+après, garde la priorité : s'il redéfinit `line-width` ou `paper-width`,
+c'est lui qui l'emporte (comportement voulu de LilyPond). Pour un fichier
+contenant un bloc `\book`, l'en-tête `tagline` n'est pas injecté.
 
 ## Insertion
 

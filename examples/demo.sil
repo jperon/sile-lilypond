@@ -33,4 +33,10 @@ Et un fichier LilyPond externe, inséré avec la commande \code{lilypondfile} :
 \lilypondfile[systemspacing=8pt]{examples/air.ly}
 
 \skip[height=10pt]
+Un fichier complet (avec un bloc \code{score}), gravé à la largeur du cadre et
+découpé en systèmes :
+
+\lilypondfile[staffsize=16]{examples/complete.ly}
+
+\skip[height=10pt]
 Fin du document.

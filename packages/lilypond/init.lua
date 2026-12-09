@@ -156,12 +156,8 @@ local function systemsPreamble ()
    }, "\n")
 end
 
-local function isComplete (code)
-   return code:find("\\score", 1, true) or code:find("\\book", 1, true)
-end
-
 local function lilypondSource (code, opts)
-   if opts.fullpage or isComplete(code) then
+   if opts.fullpage then
       return code
    end
    local pieces = {
@@ -174,9 +170,13 @@ local function lilypondSource (code, opts)
          "  ragged-right = ##t",
          "}",
       }, "\n"),
-      "\\header { tagline = ##f }",
-      code,
    }
+   -- A top-level \header before a \book applies to the implicit book that
+   -- wraps it and may cause warnings; skip it when the user provides a book.
+   if not code:find("\\book", 1, true) then
+      pieces[#pieces + 1] = "\\header { tagline = ##f }"
+   end
+   pieces[#pieces + 1] = code
    return table.concat(pieces, "\n") .. "\n"
 end
 
