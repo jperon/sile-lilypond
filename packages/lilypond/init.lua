@@ -632,6 +632,8 @@ local OPTION_SPECS = {
    { name = "hpadding", type = "measurement", default = "0.75ex" },
    { name = "valign", type = "string", default = "center" },
    { name = "voffset", type = "measurement", default = 0 },
+   { name = "fragment", type = "string", default = "", negations = { "nofragment" } },
+   { name = "relative", type = "string", default = "", negations = { "norelative" } },
    { name = "tmpdir", type = "string", default = "tmp-ly" },
    { name = "program", type = "string", default = "lilypond" },
    { name = "converter", type = "string", default = "scoretk" },
@@ -678,7 +680,8 @@ local function normalizeOption (key, value)
    return target.name, value
 end
 
-local function resolveOptions (options, defaultInline)
+local function resolveOptions (options, kind)
+   kind = kind or "command"
    local function setting (name)
       return SILE.settings:get("lilypond." .. name)
    end
@@ -698,7 +701,7 @@ local function resolveOptions (options, defaultInline)
    local insert = tostring(opts.insert)
    if SU.boolean(opts.inline) then insert = "inline" end
    if SU.boolean(opts.fullpage) then insert = "fullpage" end
-   if defaultInline and options.insert == nil and options.inline == nil and options.fullpage == nil
+   if kind == "command" and options.insert == nil and options.inline == nil and options.fullpage == nil
       and insert == "systems" then
       insert = "inline"
    end
@@ -757,6 +760,35 @@ local function resolveOptions (options, defaultInline)
    opts.quote = quote
    opts.leftoffset = left
 
+   opts.fragmentDefault = (kind == "command" or kind == "environment")
+   local fragment = opts.fragment
+   if type(fragment) ~= "boolean" then
+      local str = tostring(fragment)
+      if str == "" or str == "default" then
+         fragment = nil
+      else
+         fragment = SU.boolean(str)
+      end
+   end
+   opts.fragment = fragment
+
+   local relative = opts.relative
+   if relative == true then
+      relative = 1
+   elseif relative == false or relative == nil then
+      relative = false
+   else
+      local str = tostring(relative)
+      if str == "true" then
+         relative = 1
+      elseif str == "" or str == "false" then
+         relative = false
+      else
+         relative = tonumber(str) or 1
+      end
+   end
+   opts.relative = relative
+
    opts.tmpdir = tostring(opts.tmpdir)
    opts.program = tostring(opts.program)
    opts.converter = tostring(opts.converter)
@@ -764,6 +796,37 @@ local function resolveOptions (options, defaultInline)
    opts.nocache = SU.boolean(opts["force-compilation"])
 
    return opts
+end
+
+-- Wrap the code in a music expression (fragment) and/or \relative, as
+-- lyluatex does. Complete documents (\book, \header, \layout, \paper,
+-- \score) automatically disable both.
+local function prepareCode (code, opts)
+   local fragment = opts.fragment
+   if fragment == nil then fragment = opts.fragmentDefault end
+   local relative = opts.relative
+   if relative then fragment = true end
+   if fragment and (code:find("\\book", 1, true)
+         or code:find("\\header", 1, true)
+         or code:find("\\layout", 1, true)
+         or code:find("\\paper", 1, true)
+         or code:find("\\score", 1, true)) then
+      SU.warn("Found something incompatible with fragment (or relative). Setting them to false.")
+      fragment = false
+      relative = false
+   end
+   if relative then
+      local octaves = ""
+      if relative < 0 then
+         for _ = -1, relative, -1 do octaves = octaves .. "," end
+      elseif relative > 0 then
+         for _ = 1, relative do octaves = octaves .. "'" end
+      end
+      return ("\\relative c%s {%s}"):format(octaves, code)
+   elseif fragment then
+      return "{" .. code .. "}"
+   end
+   return code
 end
 
 -- ---------------------------------------------------------------------------
@@ -784,12 +847,19 @@ function package:declareSettings ()
          help = spec.help or ("LilyPond option " .. spec.name),
       })
    end
-   for alias, target in pairs(ALIASES) do
+   for alias, targetSpec in pairs(ALIASES) do
+      local target = targetSpec
       local spec = SPECS[target.name]
+      local aliasDefault
+      if target.negate then
+         aliasDefault = spec.negatedValue or false
+      else
+         aliasDefault = spec.default
+      end
       SILE.settings:declare({
          parameter = "lilypond." .. alias,
          type = spec.type,
-         default = target.negate and (spec.negatedValue or false) or spec.default,
+         default = aliasDefault,
          help = "Alias of lilypond." .. target.name,
          hook = function (value)
             if target.negate then
@@ -806,10 +876,9 @@ end
 
 function package:registerCommands ()
    self:registerCommand("lilypond", function (options, content)
-      local code = astToSource(content)
-      local defaultInline = content.id ~= "environment"
-      local opts = resolveOptions(options, defaultInline)
-      insertImages(compile(code, opts), opts)
+      local kind = content.id == "environment" and "environment" or "command"
+      local opts = resolveOptions(options, kind)
+      insertImages(compile(prepareCode(astToSource(content), opts), opts), opts)
    end, "Typeset a LilyPond music fragment")
 
    self:registerCommand("lilypondfile", function (options, content)
@@ -824,9 +893,9 @@ function package:registerCommands ()
       end
       local code = file:read("*a")
       file:close()
-      local opts = resolveOptions(options)
+      local opts = resolveOptions(options, "file")
       opts.includedir = resolved:match("^(.*)/[^/]*$")
-      insertImages(compile(code, opts), opts)
+      insertImages(compile(prepareCode(code, opts), opts), opts)
    end, "Typeset a LilyPond file")
 
    self:registerCommand("musicfile", function (options, content)
@@ -843,15 +912,15 @@ function package:registerCommands ()
             .. "; use format=abc, mei, musicxml, mxl, midi, mscz, mscx or ly")
       end
       local source, resolved = readFile(path)
-      local opts = resolveOptions(options)
+      local opts = resolveOptions(options, "file")
       opts.includedir = resolved:match("^(.*)/[^/]*$")
-      insertImages(compile(convertToLilypond(source, format, opts), opts), opts)
+      insertImages(compile(prepareCode(convertToLilypond(source, format, opts), opts), opts), opts)
    end, "Typeset a music file, converting it to LilyPond if needed")
 
    self:registerCommand("abc", function (options, content)
       local source = astToSource(content)
-      local opts = resolveOptions(options, true)
-      insertImages(compile(convertToLilypond(source, "abc", opts), opts), opts)
+      local opts = resolveOptions(options, "converted")
+      insertImages(compile(prepareCode(convertToLilypond(source, "abc", opts), opts), opts), opts)
    end, "Typeset a short ABC music fragment")
 
    self:registerCommand("lilypondsetup", function (options, _)
@@ -921,16 +990,16 @@ end
 function package:registerRawHandlers ()
    self:registerRawHandler("lilypond", function (options, content)
       local code = content[1] or ""
-      local opts = resolveOptions(options)
-      insertImages(compile(code, opts), opts)
+      local opts = resolveOptions(options, "raw")
+      insertImages(compile(prepareCode(code, opts), opts), opts)
    end)
    -- One raw handler for every music format, so that short names like `abc`
    -- or `mei` do not collide with raw handlers of other packages.
    self:registerRawHandler("music", function (options, content)
       local format = rawMusicFormat(options)
       local source = content[1] or ""
-      local opts = resolveOptions(options)
-      insertImages(compile(convertToLilypond(source, format, opts), opts), opts)
+      local opts = resolveOptions(options, "raw")
+      insertImages(compile(prepareCode(convertToLilypond(source, format, opts), opts), opts), opts)
    end)
 end
 
