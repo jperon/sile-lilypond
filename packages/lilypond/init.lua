@@ -266,7 +266,7 @@ local function commentOutBlock (code, startpos, openpos)
          depth = depth - 1
          if depth == 0 then
             local block = code:sub(startpos, i)
-            return "% " .. block:gsub("\n", "\n% "), i + 1
+            return "% " .. block:gsub("\n", "\n%% "), i + 1
          end
       end
       i = i + 1
