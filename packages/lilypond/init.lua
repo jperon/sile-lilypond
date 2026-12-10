@@ -90,6 +90,34 @@ local function runCommand (cmd)
    return success, output
 end
 
+-- Version of the LilyPond program, cached: the generated preamble depends on
+-- it (fonts, for instance).
+local lilypondVersions = {}
+local function lilypondVersion (program)
+   if lilypondVersions[program] ~= nil then
+      return lilypondVersions[program] or nil
+   end
+   local ok, output = runCommand(shellquote(program) .. " --version")
+   local version
+   if ok then
+      local major, minor, patch = output:match("GNU LilyPond%s+(%d+)%.(%d+)%.?(%d*)")
+      if major then
+         version = { tonumber(major), tonumber(minor), tonumber(patch) or 0 }
+      end
+   end
+   lilypondVersions[program] = version or false
+   return version
+end
+
+local function versionAtLeast (version, major, minor, patch)
+   if not version then return true end -- assume a current LilyPond when unknown
+   for i, expected in ipairs({ major, minor, patch or 0 }) do
+      local actual = version[i] or 0
+      if actual ~= expected then return actual > expected end
+   end
+   return true
+end
+
 -- Zero-width box used as a horizontal kern: it takes up room in the line
 -- but draws nothing.
 local function pushKern (width)
@@ -201,11 +229,43 @@ local function layoutBlock (opts)
    return "\\layout {\n  " .. table.concat(lines, "\n  ") .. "\n}"
 end
 
+-- Fonts of the document passed to LilyPond (text, lyrics, titles...).
+local function fontsBlock (opts)
+   if not opts.passfonts then return nil end
+   local rm, sf, tt = opts.fontrm, opts.fontsf, opts.fonttt
+   local version = lilypondVersion(opts.program)
+   if versionAtLeast(version, 2, 25, 6) then
+      return table.concat({
+         ('property-defaults.fonts.serif = "%s"'):format(rm),
+         ('property-defaults.fonts.sans = "%s"'):format(sf),
+         ('property-defaults.fonts.typewriter = "%s"'):format(tt),
+      }, "\n")
+   elseif versionAtLeast(version, 2, 25, 5) then
+      return table.concat({
+         ('fonts.serif = "%s"'):format(rm),
+         ('fonts.sans = "%s"'):format(sf),
+         ('fonts.typewriter = "%s"'):format(tt),
+      }, "\n")
+   elseif versionAtLeast(version, 2, 25, 4) then
+      return table.concat({
+         ('fonts.roman = "%s"'):format(rm),
+         ('fonts.sans = "%s"'):format(sf),
+         ('fonts.typewriter = "%s"'):format(tt),
+      }, "\n")
+   end
+   return ('#(define fonts (make-pango-font-tree "%s" "%s" "%s" (/ staff-height pt 20)))')
+      :format(rm, sf, tt)
+end
+
 local function lilypondSource (code, opts)
    local layout = layoutBlock(opts)
+   local fonts = fontsBlock(opts)
    if opts.fullpage then
-      if layout then return layout .. "\n" .. code end
-      return code
+      local parts = {}
+      if fonts then parts[#parts + 1] = "\\paper {\n" .. fonts .. "\n}" end
+      if layout then parts[#parts + 1] = layout end
+      parts[#parts + 1] = code
+      return table.concat(parts, "\n")
    end
    local paper = {
       ("  line-width = %.4f\\pt"):format(opts.linewidth),
@@ -216,6 +276,9 @@ local function lilypondSource (code, opts)
    end
    if opts.systemcount > 0 then
       paper[#paper + 1] = "  system-count = " .. opts.systemcount
+   end
+   if fonts then
+      paper[#paper + 1] = fonts:gsub("\n", "\n  ")
    end
    local pieces = {
       systemsPreamble(),
@@ -662,6 +725,12 @@ local OPTION_SPECS = {
    { name = "notiming", type = "boolean", default = false },
    { name = "notime", type = "boolean", default = false },
    { name = "nostaff", type = "boolean", default = false },
+   { name = "pass-fonts", type = "boolean", default = false },
+   { name = "current-font", type = "string", default = "" },
+   { name = "current-font-as-main", type = "boolean", default = false },
+   { name = "rmfamily", type = "string", default = "" },
+   { name = "sffamily", type = "string", default = "" },
+   { name = "ttfamily", type = "string", default = "" },
    { name = "tmpdir", type = "string", default = "tmp-ly" },
    { name = "program", type = "string", default = "lilypond" },
    { name = "converter", type = "string", default = "scoretk" },
@@ -830,6 +899,23 @@ local function resolveOptions (options, kind)
       end
    end
    opts.relative = relative
+
+   -- Fonts: SILE has a single current family, so rm/sf/tt all default to it
+   -- unless given explicitly (lyluatex asks the TeX engine for each family).
+   local current = tostring(opts["current-font"])
+   if current == "" then current = SILE.settings:get("font.family") or "" end
+   local rm = tostring(opts.rmfamily)
+   local sf = tostring(opts.sffamily)
+   local tt = tostring(opts.ttfamily)
+   if SU.boolean(opts["current-font-as-main"]) and rm == "" then rm = current end
+   local passfonts = SU.boolean(opts["pass-fonts"]) or rm ~= "" or sf ~= "" or tt ~= ""
+   if passfonts then
+      if rm == "" then rm = current end
+      if sf == "" then sf = rm end
+      if tt == "" then tt = rm end
+   end
+   opts.passfonts = passfonts
+   opts.fontrm, opts.fontsf, opts.fonttt = rm, sf, tt
 
    opts.tmpdir = tostring(opts.tmpdir)
    opts.program = tostring(opts.program)
