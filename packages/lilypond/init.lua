@@ -590,18 +590,83 @@ end
 -- Options
 -- ---------------------------------------------------------------------------
 
+-- Canonical option names follow lyluatex (see docs/options.md). The names
+-- this package used before are kept as silent aliases, as are lyluatex's
+-- negated forms (nofragment, noindent, ...).
+local OPTION_SPECS = {
+   { name = "insert", type = "string", default = "systems" },
+   { name = "staffsize", type = "measurement", default = 0 },
+   { name = "inline-staffsize", type = "measurement", default = 0, aliases = { "inlinestaffsize" } },
+   { name = "line-width", type = "length", default = 0, aliases = { "linewidth" } },
+   { name = "indent", type = "length", default = 0, negations = { "noindent" }, negatedValue = 0 },
+   { name = "tmpdir", type = "string", default = "tmp-ly" },
+   { name = "program", type = "string", default = "lilypond" },
+   { name = "converter", type = "string", default = "scoretk" },
+   { name = "systemspacing", type = "vglue", default = "12pt" },
+   { name = "inline", type = "boolean", default = false },
+   { name = "fullpage", type = "boolean", default = false },
+   { name = "force-compilation", type = "boolean", default = false, aliases = { "nocache" } },
+}
+
+local SPECS = {}
+local ALIASES = {}
+for _, spec in ipairs(OPTION_SPECS) do
+   SPECS[spec.name] = spec
+   for _, alias in ipairs(spec.aliases or {}) do
+      ALIASES[alias] = { name = spec.name }
+   end
+   for _, negation in ipairs(spec.negations or {}) do
+      ALIASES[negation] = { name = spec.name, negate = true, value = spec.negatedValue or false }
+   end
+end
+
+-- Whether an option value (boolean, string, SILE measurement...) means
+-- "on" for a negated alias.
+local function optionEnabled (value)
+   if value == true then return true end
+   if value == false or value == nil then return false end
+   local kind = SU.type(value)
+   if kind == "length" or kind == "measurement" or kind == "glue" then
+      return value:tonumber() ~= 0
+   end
+   local str = tostring(value)
+   return str == "true" or str == "yes" or str == "1" or str == ""
+end
+
+-- Resolve an option name and value through the alias table. Returns nil
+-- when a negated alias is given as false (nothing to do).
+local function normalizeOption (key, value)
+   local target = ALIASES[key]
+   if not target then return key, value end
+   if target.negate then
+      if optionEnabled(value) then return target.name, target.value end
+      return nil
+   end
+   return target.name, value
+end
+
 local function resolveOptions (options, defaultInline)
    local function setting (name)
       return SILE.settings:get("lilypond." .. name)
    end
 
    local opts = {}
+   for _, spec in ipairs(OPTION_SPECS) do
+      opts[spec.name] = setting(spec.name)
+   end
+   for key, value in pairs(options or {}) do
+      local name, val = normalizeOption(key, value)
+      if name and val ~= nil then
+         if SPECS[name] then opts[name] = val
+         else SU.warn("Unknown LilyPond option: " .. key) end
+      end
+   end
 
-   local insert = options.insert or setting("insert")
-   if SU.boolean(options.inline, setting("inline")) then insert = "inline" end
-   if SU.boolean(options.fullpage, setting("fullpage")) then insert = "fullpage" end
-   if defaultInline and not options.insert and options.inline == nil and options.fullpage == nil
-      and not setting("fullpage") then
+   local insert = tostring(opts.insert)
+   if SU.boolean(opts.inline) then insert = "inline" end
+   if SU.boolean(opts.fullpage) then insert = "fullpage" end
+   if defaultInline and options.insert == nil and options.inline == nil and options.fullpage == nil
+      and insert == "systems" then
       insert = "inline"
    end
    opts.insert = insert
@@ -613,39 +678,30 @@ local function resolveOptions (options, defaultInline)
    -- current_font_size is in scaled points (65536 sp = 1 pt) and
    -- 39321.6 = 65536 * 0.6: the staff size is the font size in points
    -- divided by 0.6 (12 pt -> 20), not the font size itself.
-   local staffsize = options.staffsize and SU.cast("number", options.staffsize)
-      or setting("staffsize")
+   local staffsize = SU.cast("measurement", opts.staffsize):tonumber()
    if staffsize == 0 then staffsize = currentFontSize() / 0.6 end
    if insert == "inline" then
-      local inlinestaffsize = options.inlinestaffsize
-         and SU.cast("number", options.inlinestaffsize)
-         or setting("inlinestaffsize")
+      local inlinestaffsize = SU.cast("measurement", opts["inline-staffsize"]):tonumber()
       if inlinestaffsize == 0 then inlinestaffsize = staffsize / 1.5 end
       staffsize = inlinestaffsize
    end
    opts.staffsize = staffsize
 
-   local linewidth = options.linewidth or setting("linewidth")
-   if linewidth and SU.cast("measurement", linewidth):tonumber() > 0 then
-      opts.linewidth = SU.cast("measurement", linewidth):tonumber()
+   local linewidth = SU.cast("measurement", opts["line-width"]):tonumber()
+   if linewidth > 0 then
+      opts.linewidth = linewidth
    else
       local frame = SILE.typesetter.frame
       opts.linewidth = frame and frame:getLineWidth():tonumber() or 400
    end
 
-   local indent = options.indent
-   if indent == nil then indent = setting("indent") end
-   opts.indent = SU.cast("measurement", indent):tonumber()
+   opts.indent = SU.cast("measurement", opts.indent):tonumber()
 
-   opts.tmpdir = options.tmpdir or setting("tmpdir")
-   opts.program = options.program or setting("program")
-   opts.converter = options.converter or setting("converter")
-
-   local spacing = options.systemspacing
-   if spacing == nil then spacing = setting("systemspacing") end
-   opts.systemspacing = SU.cast("vglue", spacing)
-
-   opts.nocache = SU.boolean(options.nocache, setting("nocache"))
+   opts.tmpdir = tostring(opts.tmpdir)
+   opts.program = tostring(opts.program)
+   opts.converter = tostring(opts.converter)
+   opts.systemspacing = SU.cast("vglue", opts.systemspacing)
+   opts.nocache = SU.boolean(opts["force-compilation"])
 
    return opts
 end
@@ -660,78 +716,32 @@ function package:_init (options)
 end
 
 function package:declareSettings ()
-   SILE.settings:declare({
-      parameter = "lilypond.staffsize",
-      type = "number",
-      default = 0,
-      help = "Default staff size for LilyPond scores (0 means the current font size)",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.inlinestaffsize",
-      type = "number",
-      default = 0,
-      help = "Staff size for inline LilyPond fragments (0 means staffsize / 1.5)",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.linewidth",
-      type = "length",
-      default = SILE.types.length(0),
-      help = "Line width of LilyPond scores (0 means the current frame width)",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.indent",
-      type = "length",
-      default = SILE.types.length(0),
-      help = "Indentation of LilyPond systems",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.tmpdir",
-      type = "string",
-      default = "tmp-ly",
-      help = "Directory used to cache compiled LilyPond scores",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.program",
-      type = "string",
-      default = "lilypond",
-      help = "LilyPond executable",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.converter",
-      type = "string",
-      default = "scoretk",
-      help = "Converter for other music formats: scoretk (or its path), or lilypond",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.insert",
-      type = "string",
-      default = "systems",
-      help = "How scores are inserted: systems, fullpage or inline",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.systemspacing",
-      type = "length",
-      default = SILE.types.length("12pt"),
-      help = "Vertical space between LilyPond systems",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.inline",
-      type = "boolean",
-      default = false,
-      help = "Insert scores inline by default",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.fullpage",
-      type = "boolean",
-      default = false,
-      help = "Compile and insert scores as full pages",
-   })
-   SILE.settings:declare({
-      parameter = "lilypond.nocache",
-      type = "boolean",
-      default = false,
-      help = "Always recompile LilyPond scores",
-   })
+   for _, spec in ipairs(OPTION_SPECS) do
+      SILE.settings:declare({
+         parameter = "lilypond." .. spec.name,
+         type = spec.type,
+         default = spec.default,
+         help = spec.help or ("LilyPond option " .. spec.name),
+      })
+   end
+   for alias, target in pairs(ALIASES) do
+      local spec = SPECS[target.name]
+      SILE.settings:declare({
+         parameter = "lilypond." .. alias,
+         type = spec.type,
+         default = target.negate and (spec.negatedValue or false) or spec.default,
+         help = "Alias of lilypond." .. target.name,
+         hook = function (value)
+            if target.negate then
+               if optionEnabled(value) then
+                  SILE.settings:set("lilypond." .. target.name, target.value)
+               end
+            else
+               SILE.settings:set("lilypond." .. target.name, value)
+            end
+         end,
+      })
+   end
 end
 
 function package:registerCommands ()
@@ -784,19 +794,34 @@ function package:registerCommands ()
       insertImages(compile(convertToLilypond(source, "abc", opts), opts), opts)
    end, "Typeset a short ABC music fragment")
 
-   self:registerCommand("lilypondsetup", function (options, _) 
+   self:registerCommand("lilypondsetup", function (options, _)
       local keys = {}
       for key in pairs(options) do keys[#keys + 1] = key end
       table.sort(keys)
       for _, key in ipairs(keys) do
-         local name = "lilypond." .. key
-         if SILE.settings.declarations[name] then
-            SILE.settings:set(name, options[key])
-         else
-            SU.warn("Unknown LilyPond setting: " .. key)
+         local name, value = normalizeOption(key, options[key])
+         if name and value ~= nil then
+            if SILE.settings.declarations["lilypond." .. name] then
+               SILE.settings:set("lilypond." .. name, value)
+            else
+               SU.warn("Unknown LilyPond setting: " .. key)
+            end
          end
       end
    end, "Set global options for LilyPond scores")
+
+   -- lyluatex command names (see docs/options.md).
+   self:registerCommand("lily", function (options, content)
+      SILE.call("lilypond", options, content)
+   end, "Alias of \\lilypond")
+
+   self:registerCommand("includely", function (options, content)
+      SILE.call("lilypondfile", options, content)
+   end, "Alias of \\lilypondfile")
+
+   self:registerCommand("lysetup", function (options, content)
+      SILE.call("lilypondsetup", options, content)
+   end, "Alias of \\lilypondsetup")
 end
 
 -- Formats accepted by the raw `music` handler: text formats only. MXL is a

@@ -30,11 +30,20 @@ des alias de la forme positive avec la valeur `false` (ou `0` pour `indent`).
 | Option lyluatex | Défaut lyluatex | Statut sous SILE | Équivalent / raison |
 | --- | --- | --- | --- |
 | `insert` | `''` (`inline` pour `\lilypond`, `systems` sinon) | **à implémenter** | `systems`, `inline` et `fullpage` existent déjà ; ajouter `bare-inline` (= `inline` + `nostaff`). |
-| `fullpagealign` | `crop` | **à implémenter** | `crop` : insérer la page LilyPond à l'échelle du cadre SILE. `staffline` (aligner les lignes de portée sur les marges du texte) est accepté mais approximé, avec avertissement. |
+| `fullpagealign=crop` | `crop` (défaut) | **à implémenter** | La page LilyPond est réglée sur la géométrie SILE (page, cadre, marges) puis insérée à l'échelle du cadre ; vérifiable par la géométrie du `.ly` généré et la taille de page du PDF. |
+| `fullpagealign=staffline` | | **non retenue** | Aligne les lignes de portée sur les marges du texte en annulant les marges LilyPond et en réglant `top-system-spacing`/`last-bottom-spacing` ; le résultat est purement visuel et je ne peux pas le vérifier de façon fiable dans cette passe. |
 | `fullpagestyle` | `''` | **sans objet sous SILE** | Style de page LaTeX (en-têtes/pieds) ; SILE a ses propres styles de page. |
-| `print-page-number` | `false` | **à implémenter** | Transmis au bloc `\paper` LilyPond en `fullpage`. |
+| `print-page-number` | `false` | **à implémenter** | Transmis au bloc `\paper` LilyPond en `fullpage` ; vérifiable dans le `.ly` généré et le PDF. |
 | `first-page-number` | `false` (page courante) | **à implémenter** | Idem ; la page courante est lue dans SILE. |
 | `print-first-page-number` | `true` | **à implémenter** | Idem. |
+
+### Musique en ligne
+
+| Option lyluatex | Défaut lyluatex | Statut sous SILE | Équivalent / raison |
+| --- | --- | --- | --- |
+| `hpadding` | `0.75ex` | **à implémenter** | Espace horizontal inséré à gauche et à droite du fragment en ligne ; vérifiable par la largeur de la boîte et la position du texte dans le PDF. |
+| `valign` | `center` | **à implémenter** | Alignement vertical du fragment en ligne par rapport à la ligne de base (`top`, `center`, `bottom`) ; vérifiable dans le PDF (position verticale de l'image). |
+| `voffset` | `0pt` | **à implémenter** | Décalage vertical ajouté à l'alignement automatique ; vérifiable dans le PDF. |
 
 ### Dimensions et mise en page
 
@@ -140,7 +149,7 @@ des alias de la forme positive avec la valeur `false` (ou `0` pour `indent`).
 | `force-compilation` | `false` | **à implémenter** | Force la recompilation ; renommage de `nocache` (ancien nom conservé en alias silencieux). |
 | `fix_badly_cropped_staffgroup_brackets` | `false` | **à implémenter** | Bricolage de `\layout` pour un bug LilyPond connu. |
 | `nofix_badly_cropped_staffgroup_brackets` | `default` | **à implémenter** | Alias de `fix_badly_cropped_staffgroup_brackets=false`. |
-| `raw-pdf` | `false` | **à implémenter** | Compile sans insérer le résultat (laisse le PDF dans `tmpdir`). |
+| `raw-pdf` | `false` | **sans objet sous SILE** | Dans lyluatex, `raw-pdf` n'est pas « compiler sans insérer » : il expose les noms de fichiers PDF bruts via `\lyscore` pour que des paquets LaTeX les enrobent eux-mêmes. sile-lilypond insère directement les images ; il n'y a pas de couche d'enrobage LaTeX équivalente. |
 | `currfiledir` | interne | **sans objet sous SILE** | Renseigné par le moteur TeX pour résoudre les chemins relatifs ; SILE résout déjà les fichiers par `SILE_PATH` et le répertoire courant. |
 | `clip-regions` | `''` | **non retenue** | Sélection de mesures via `-dclip-systems` : faisable (c'est une fonction de LilyPond), mais hors du périmètre de cette passe. |
 | `include_after_body` | `false` | **à implémenter** | `\include` après le code. |
