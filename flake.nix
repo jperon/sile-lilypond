@@ -1,10 +1,13 @@
 {
   description = "A SILE package for embedding LilyPond music";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    scoretk.url = "github:jperon/scoretk";
+  };
 
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, scoretk }:
     let
       systems = [
         "x86_64-linux"
@@ -18,6 +21,7 @@
       packages = forAllSystems (
         pkgs:
         let
+          scoretkPackage = scoretk.packages.${pkgs.stdenv.hostPlatform.system}.default;
           sile-lilypond = pkgs.stdenvNoCC.mkDerivation {
             pname = "sile-lilypond";
             version = "0.1.0";
@@ -53,7 +57,8 @@
             postBuild = ''
               wrapProgram $out/bin/sile \
                 --prefix SILE_PATH ';' "$out/share/sile" \
-                --prefix PATH : '${pkgs.lilypond}/bin'
+                --prefix PATH : '${pkgs.lilypond}/bin' \
+                --prefix PATH : '${scoretkPackage}/bin'
             '';
             meta = sile-lilypond.meta // {
               mainProgram = "sile";
@@ -79,6 +84,7 @@
           packages = [
             self.packages.${pkgs.stdenv.hostPlatform.system}.default
             pkgs.lilypond
+            scoretk.packages.${pkgs.stdenv.hostPlatform.system}.default
             pkgs.poppler-utils
           ];
           shellHook = ''
@@ -93,6 +99,7 @@
         default = pkgs.runCommand "sile-lilypond-check" {
           nativeBuildInputs = [
             self.packages.${pkgs.stdenv.hostPlatform.system}.default
+            scoretk.packages.${pkgs.stdenv.hostPlatform.system}.default
             pkgs.poppler-utils
           ];
           FONTCONFIG_FILE = pkgs.makeFontsConf {
