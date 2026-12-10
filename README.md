@@ -172,18 +172,26 @@ fichier est lu directement, exactement comme `\lilypondfile`. Les options de
 s'appliquent ; `format=` force le format quand l'extension ne suffit pas.
 
 Du code en ligne s'insère avec `\abc{...}` (un court fragment, en ligne par
-défaut comme `\lilypond`) ou avec les environnements bruts `abc`, `mei` et
-`musicxml`, dont le contenu est transmis tel quel au convertisseur :
+défaut comme `\lilypond`) ou avec l'environnement brut `music`, dont le
+contenu est transmis tel quel au convertisseur. `format` y est obligatoire :
 
 ```
 \abc{C D E F G A B c}
 
-\begin[type=abc]{raw}
+\begin[type=music, format=abc]{raw}
 X:1
 K:C
 C D E F | G A B c |
 \end{raw}
 ```
+
+Formats acceptés par l'environnement brut `music` : `abc`, `mei`,
+`musicxml`, `mscx` et `ly` (formats texte). Les formats binaires (`mxl`,
+`mscz`, `midi`) ne peuvent pas passer par un bloc brut : le paquet les refuse
+avec une erreur explicite, il faut les lire depuis un fichier avec
+`\musicfile`. Un `format` absent ou inconnu arrête la compilation avec une
+erreur claire. Toutes les options de `\musicfile` et de `\lilypondfile`
+(`staffsize`, `insert`, `systemspacing`, `tmpdir`, …) sont acceptées.
 
 La conversion utilise `scoretk` par défaut (option `converter`, réglage
 `lilypond.converter` ; la valeur peut aussi être le chemin de l'exécutable).

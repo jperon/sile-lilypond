@@ -8,6 +8,7 @@
 --   \begin[options]{lilypond} ... \end{lilypond}
 --   \lilypondfile[options]{path.ly}
 --   \musicfile[options]{path.abc|mei|musicxml|...}
+--   \begin[type=music, format=abc|mei|musicxml|mscx|ly]{raw} ... \end{raw}
 --   \abc{code}
 --   \lilypondsetup[options]
 --
@@ -798,20 +799,54 @@ function package:registerCommands ()
    end, "Set global options for LilyPond scores")
 end
 
+-- Formats accepted by the raw `music` handler: text formats only. MXL is a
+-- zip archive, MSCZ is compressed and MIDI is binary, so those can only be
+-- read from a file, with \musicfile.
+local RAW_MUSIC_FORMATS = {
+   abc = true,
+   ly = true,
+   mei = true,
+   mscx = true,
+   musicxml = true,
+}
+
+local function rawMusicFormat (options)
+   local format = options.format
+   if type(format) ~= "string" or format == "" or format == "auto" then
+      SU.error(table.concat({
+         "The raw music handler needs a format.",
+         "Write \\begin[type=music, format=abc]{raw} ... \\end{raw},",
+         "with format one of: abc, mei, musicxml, mscx, ly.",
+         "Binary formats (mxl, mscz, midi) can only be read from a file, with \\musicfile.",
+      }, "\n"))
+   end
+   format = format:lower()
+   if MUSIC_FORMATS[format] and not RAW_MUSIC_FORMATS[format] then
+      SU.error("Music format " .. format .. " cannot be used in a raw block: "
+         .. "it is binary. Use \\musicfile{...} instead; "
+         .. "raw blocks accept abc, mei, musicxml, mscx and ly.")
+   end
+   if not RAW_MUSIC_FORMATS[format] then
+      SU.error("Unknown music format for a raw block: " .. format
+         .. " (accepted: abc, mei, musicxml, mscx, ly)")
+   end
+   return format
+end
+
 function package:registerRawHandlers ()
    self:registerRawHandler("lilypond", function (options, content)
       local code = content[1] or ""
       local opts = resolveOptions(options)
       insertImages(compile(code, opts), opts)
    end)
-   for _, name in ipairs({ "abc", "mei", "musicxml" }) do
-      local format = name
-      self:registerRawHandler(format, function (options, content)
-         local source = content[1] or ""
-         local opts = resolveOptions(options)
-         insertImages(compile(convertToLilypond(source, format, opts), opts), opts)
-      end)
-   end
+   -- One raw handler for every music format, so that short names like `abc`
+   -- or `mei` do not collide with raw handlers of other packages.
+   self:registerRawHandler("music", function (options, content)
+      local format = rawMusicFormat(options)
+      local source = content[1] or ""
+      local opts = resolveOptions(options)
+      insertImages(compile(convertToLilypond(source, format, opts), opts), opts)
+   end)
 end
 
 return package

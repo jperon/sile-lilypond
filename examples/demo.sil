@@ -54,7 +54,7 @@ Un fichier MusicXML :
 
 Un court fragment ABC en ligne : \abc{C D E F G A B c}, et un bloc ABC brut :
 
-\begin[type=abc]{raw}
+\begin[type=music, format=abc]{raw}
 X:1
 T:Brut
 M:3/4
