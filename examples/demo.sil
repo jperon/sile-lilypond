@@ -39,4 +39,29 @@ découpé en systèmes :
 \lilypondfile[staffsize=16]{examples/complete.ly}
 
 \skip[height=10pt]
+D'autres formats de musique sont convertis en LilyPond par \code{scoretk}
+(ABC, MEI, MusicXML, MXL, MIDI, MuseScore). Un fichier ABC :
+
+\musicfile[systemspacing=8pt]{examples/melodie.abc}
+
+Un fichier MEI :
+
+\musicfile[systemspacing=8pt]{examples/melodie.mei}
+
+Un fichier MusicXML :
+
+\musicfile[systemspacing=8pt]{examples/melodie.musicxml}
+
+Un court fragment ABC en ligne : \abc{C D E F G A B c}, et un bloc ABC brut :
+
+\begin[type=abc]{raw}
+X:1
+T:Brut
+M:3/4
+L:1/4
+K:G
+G A B | c B A | G2 z |
+\end{raw}
+
+\skip[height=10pt]
 Fin du document.

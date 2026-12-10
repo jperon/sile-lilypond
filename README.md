@@ -4,7 +4,8 @@ Un paquet [SILE](https://sile-typesetter.org/) pour insérer de la musique
 [LilyPond](https://lilypond.org/) dans un document, dans l'esprit de
 `lyluatex` pour LuaLaTeX — mais **sans aucune dépendance à TeX, LaTeX ou
 TeX Live**. Seuls SILE et LilyPond (et éventuellement `gs`, utilisé en
-interne par LilyPond) sont nécessaires.
+interne par LilyPond) sont nécessaires ; les autres formats de musique
+(ABC, MEI, MusicXML, MIDI, MuseScore) demandent en plus `scoretk`.
 
 Testé avec SILE 0.15.13 (LuaJIT) et LilyPond 2.27.
 
@@ -51,7 +52,7 @@ nix profile install .#default
 nix build .#default
 ./result/bin/sile examples/demo.sil
 
-# environnement de développement (sile, lilypond, poppler-utils)
+# environnement de développement (sile, lilypond, scoretk, poppler-utils)
 nix develop
 ```
 
@@ -66,6 +67,8 @@ que le PDF produit n'est pas vide.
   code
 \end{lilypond}
 \lilypondfile[options]{chemin/vers/fichier.ly}
+\musicfile[options]{chemin/vers/fichier.abc}
+\abc{code ABC}
 \lilypondsetup[options]
 ```
 
@@ -122,6 +125,7 @@ transmet pas le contenu après une option nue : écrire `inline=true`, pas
 | `systemspacing` | `12pt` | espace vertical entre systèmes |
 | `tmpdir` | `tmp-ly` | répertoire du cache de compilation |
 | `program` | `lilypond` | exécutable LilyPond |
+| `converter` | `scoretk` | convertisseur des autres formats (`scoretk` ou `lilypond`) |
 | `nocache` | `false` | force la recompilation |
 
 Les réglages globaux correspondants s'appellent `lilypond.staffsize`,
@@ -149,6 +153,54 @@ sous un nom calculé par empreinte du code LilyPond complet et des options
 qui l'influencent. Si les PDF correspondants existent déjà, LilyPond n'est
 pas relancé. `nocache=true` force la recompilation ; `tmpdir=autre` change
 de cache.
+
+## Autres formats
+
+`\musicfile` lit un fichier dans un autre format, le convertit en LilyPond,
+puis le grave comme le reste du paquet :
+
+```
+\musicfile[format=abc]{partition.abc}
+\musicfile{partition.musicxml}
+```
+
+Formats reconnus (et extensions, avec `format=auto` par défaut) : `abc`
+(.abc), `mei` (.mei), `musicxml` (.musicxml, .xml), `mxl` (.mxl), `midi`
+(.mid/.midi), `mscz` (.mscz), `mscx` (.mscx) et `ly` (.ly). Pour `ly`, le
+fichier est lu directement, exactement comme `\lilypondfile`. Les options de
+`\lilypondfile` (`staffsize`, `insert`, `systemspacing`, `tmpdir`, …)
+s'appliquent ; `format=` force le format quand l'extension ne suffit pas.
+
+Du code en ligne s'insère avec `\abc{...}` (un court fragment, en ligne par
+défaut comme `\lilypond`) ou avec les environnements bruts `abc`, `mei` et
+`musicxml`, dont le contenu est transmis tel quel au convertisseur :
+
+```
+\abc{C D E F G A B c}
+
+\begin[type=abc]{raw}
+X:1
+K:C
+C D E F | G A B c |
+\end{raw}
+```
+
+La conversion utilise `scoretk` par défaut (option `converter`, réglage
+`lilypond.converter` ; la valeur peut aussi être le chemin de l'exécutable).
+Avec `converter=lilypond`, le paquet utilise les convertisseurs fournis par
+LilyPond : `abc2ly` (ABC), `musicxml2ly` (MusicXML/MXL) et `midi2ly` (MIDI),
+les seuls formats qu'ils lisent. Une erreur de conversion arrête la
+compilation avec la sortie du convertisseur.
+
+Le cache de conversion garde le `.ly` obtenu dans `tmpdir` : l'empreinte
+couvre le contenu source, le format et la version du convertisseur
+(`scoretk --version`), donc une conversion déjà faite n'est pas refaite
+(`nocache=true` force la reconversion).
+
+Le `.ly` produit peut contenir son propre bloc `\paper` et sa propre taille de
+portée : le paquet les neutralise dans le code converti pour que la largeur du
+cadre, l'indentation et `staffsize` s'appliquent malgré tout (le convertisseur
+lui-même n'est pas modifié).
 
 ## Écrire du code LilyPond
 

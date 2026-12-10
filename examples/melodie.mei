@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei" meiversion="5.1+basic">
+  <meiHead>
+    <fileDesc>
+      <titleStmt>
+        <title>Petite mélodie</title>
+      </titleStmt>
+      <pubStmt>
+        <date isodate="2026-12-10" />
+      </pubStmt>
+    </fileDesc>
+  </meiHead>
+  <music>
+    <body>
+      <mdiv>
+        <score>
+          <scoreDef>
+            <staffGrp>
+              <staffDef n="1" lines="5" meter.count="4" meter.unit="4">
+                <clef shape="G" line="2" />
+              </staffDef>
+            </staffGrp>
+          </scoreDef>
+          <section>
+            <measure n="1">
+              <staff n="1">
+                <layer n="1">
+                  <note dur="4" pname="c" oct="4" />
+                  <note dur="4" pname="d" oct="4" />
+                  <note dur="4" pname="e" oct="4" />
+                  <note dur="4" pname="f" oct="4" />
+                </layer>
+              </staff>
+            </measure>
+            <measure n="2">
+              <staff n="1">
+                <layer n="1">
+                  <note dur="4" pname="g" oct="4" />
+                  <note dur="4" pname="a" oct="4" />
+                  <note dur="4" pname="b" oct="4" />
+                  <note dur="4" pname="c" oct="5" />
+                </layer>
+              </staff>
+            </measure>
+            <measure n="3">
+              <staff n="1">
+                <layer n="1">
+                  <note dur="4" pname="c" oct="5" />
+                  <note dur="4" pname="b" oct="4" />
+                  <note dur="4" pname="a" oct="4" />
+                  <note dur="4" pname="g" oct="4" />
+                </layer>
+              </staff>
+            </measure>
+            <measure n="4">
+              <staff n="1">
+                <layer n="1">
+                  <note dur="4" pname="f" oct="4" />
+                  <note dur="4" pname="e" oct="4" />
+                  <note dur="4" pname="d" oct="4" />
+                  <note dur="2" pname="c" oct="4" />
+                </layer>
+              </staff>
+            </measure>
+          </section>
+        </score>
+      </mdiv>
+    </body>
+  </music>
+</mei>
