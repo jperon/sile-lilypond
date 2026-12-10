@@ -649,13 +649,40 @@ end
 
 local function insertImages (files, opts)
    if opts.insert == "inline" or opts.insert == "bare-inline" then
-      for i, src in ipairs(files) do
-         local width = fittedWidth(src, opts.linewidth)
-         SILE.call("img", { src = src, width = ("%.4fpt"):format(width) })
-         if i < #files then
-            SILE.typesetter:pushGlue(SILE.types.length("0.5em"))
-         end
+      -- As in lyluatex, inline insertion only includes the first system.
+      if #files > 1 then
+         SU.warn("Score with more than one system included inline. This will probably cause bad output.")
       end
+      local src = files[1]
+      if not src then return end
+      local width = fittedWidth(src, opts.linewidth)
+      local _, height = imageDimensions(src)
+      local offset = 0
+      if height then
+         -- lyluatex's latex_includeinline: bottom = baseline, top = 1em
+         -- above the baseline, center = 1/2em above it, plus voffset.
+         local em = currentFontSize()
+         local base
+         if opts.valign == "bottom" then
+            base = 0
+         elseif opts.valign == "top" then
+            base = em - height
+         else
+            base = (em - height) / 2
+         end
+         offset = base + opts.voffset
+      end
+      local pad = opts.hpadding
+      if pad > 0 then SILE.typesetter:pushGlue(SILE.types.length(pad)) end
+      local function placeImage ()
+         SILE.call("img", { src = src, width = ("%.4fpt"):format(width) })
+      end
+      if offset ~= 0 then
+         SILE.call("raise", { height = ("%.4fpt"):format(offset) }, placeImage)
+      else
+         placeImage()
+      end
+      if pad > 0 then SILE.typesetter:pushGlue(SILE.types.length(pad)) end
    elseif opts.insert == "fullpage" then
       local frame = SILE.typesetter.frame
       local available = frame and frame:getTargetLength():tonumber() or nil
@@ -964,6 +991,7 @@ end
 function package:_init (options)
    base._init(self, options)
    self:loadPackage("image")
+   self:loadPackage("raiselower")
 end
 
 function package:declareSettings ()
