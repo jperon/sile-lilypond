@@ -758,6 +758,10 @@ local OPTION_SPECS = {
    { name = "rmfamily", type = "string", default = "" },
    { name = "sffamily", type = "string", default = "" },
    { name = "ttfamily", type = "string", default = "" },
+   { name = "verbatim", type = "boolean", default = false },
+   { name = "addversion", type = "boolean", default = false },
+   { name = "intertext", type = "string", default = "" },
+   { name = "printfilename", type = "boolean", default = false },
    { name = "tmpdir", type = "string", default = "tmp-ly" },
    { name = "program", type = "string", default = "lilypond" },
    { name = "converter", type = "string", default = "scoretk" },
@@ -944,6 +948,11 @@ local function resolveOptions (options, kind)
    opts.passfonts = passfonts
    opts.fontrm, opts.fontsf, opts.fonttt = rm, sf, tt
 
+   opts.verbatim = SU.boolean(opts.verbatim)
+   opts.addversion = SU.boolean(opts.addversion)
+   opts.intertext = tostring(opts.intertext)
+   opts.printfilename = SU.boolean(opts.printfilename)
+
    opts.tmpdir = tostring(opts.tmpdir)
    opts.program = tostring(opts.program)
    opts.converter = tostring(opts.converter)
@@ -984,6 +993,34 @@ local function prepareCode (code, opts)
    return code
 end
 
+-- lyluatex's verbatim/intertext/printfilename: print the LilyPond input (and
+-- optionally the file name or LilyPond version) before the score.
+local function printBefore (opts, code, filename)
+   if opts.printfilename and filename then
+      SILE.typesetter:leaveHmode()
+      SILE.call("code", {}, { filename })
+      SILE.typesetter:leaveHmode()
+      SILE.typesetter:pushVglue(SILE.types.node.vglue("6pt"))
+   end
+   if not opts.verbatim then return end
+   if opts.addversion then
+      local version = lilypondVersion(opts.program)
+      if version then
+         SILE.typesetter:typeset(("GNU LilyPond %d.%d.%d"):format(version[1], version[2], version[3]))
+      end
+   end
+   -- Partial printing, as in lyluatex: hide everything up to
+   -- "% begin verbatim" and after "% end verbatim".
+   local shown = code:gsub(".*%%%s*begin verbatim", ""):gsub("%%%s*end verbatim.*", "")
+   SILE.typesetter:leaveHmode()
+   SILE.call("verbatim", {}, { shown })
+   if opts.intertext ~= "" then
+      SILE.typesetter:leaveHmode()
+      SILE.typesetter:typeset(opts.intertext)
+      SILE.typesetter:leaveHmode()
+   end
+end
+
 -- ---------------------------------------------------------------------------
 -- Package setup
 -- ---------------------------------------------------------------------------
@@ -992,6 +1029,7 @@ function package:_init (options)
    base._init(self, options)
    self:loadPackage("image")
    self:loadPackage("raiselower")
+   self:loadPackage("verbatim")
 end
 
 function package:declareSettings ()
@@ -1034,7 +1072,9 @@ function package:registerCommands ()
    self:registerCommand("lilypond", function (options, content)
       local kind = content.id == "environment" and "environment" or "command"
       local opts = resolveOptions(options, kind)
-      insertImages(compile(prepareCode(astToSource(content), opts), opts), opts)
+      local code = astToSource(content)
+      printBefore(opts, code)
+      insertImages(compile(prepareCode(code, opts), opts), opts)
    end, "Typeset a LilyPond music fragment")
 
    self:registerCommand("lilypondfile", function (options, content)
@@ -1051,6 +1091,7 @@ function package:registerCommands ()
       file:close()
       local opts = resolveOptions(options, "file")
       opts.includedir = resolved:match("^(.*)/[^/]*$")
+      printBefore(opts, code, resolved:match("[^/]*$"))
       insertImages(compile(prepareCode(code, opts), opts), opts)
    end, "Typeset a LilyPond file")
 
@@ -1070,13 +1111,17 @@ function package:registerCommands ()
       local source, resolved = readFile(path)
       local opts = resolveOptions(options, "file")
       opts.includedir = resolved:match("^(.*)/[^/]*$")
-      insertImages(compile(prepareCode(convertToLilypond(source, format, opts), opts), opts), opts)
+      local code = convertToLilypond(source, format, opts)
+      printBefore(opts, code, resolved:match("[^/]*$"))
+      insertImages(compile(prepareCode(code, opts), opts), opts)
    end, "Typeset a music file, converting it to LilyPond if needed")
 
    self:registerCommand("abc", function (options, content)
       local source = astToSource(content)
       local opts = resolveOptions(options, "converted")
-      insertImages(compile(prepareCode(convertToLilypond(source, "abc", opts), opts), opts), opts)
+      local code = convertToLilypond(source, "abc", opts)
+      printBefore(opts, code)
+      insertImages(compile(prepareCode(code, opts), opts), opts)
    end, "Typeset a short ABC music fragment")
 
    self:registerCommand("lilypondsetup", function (options, _)
@@ -1147,6 +1192,7 @@ function package:registerRawHandlers ()
    self:registerRawHandler("lilypond", function (options, content)
       local code = content[1] or ""
       local opts = resolveOptions(options, "raw")
+      printBefore(opts, code)
       insertImages(compile(prepareCode(code, opts), opts), opts)
    end)
    -- One raw handler for every music format, so that short names like `abc`
@@ -1155,7 +1201,9 @@ function package:registerRawHandlers ()
       local format = rawMusicFormat(options)
       local source = content[1] or ""
       local opts = resolveOptions(options, "raw")
-      insertImages(compile(prepareCode(convertToLilypond(source, format, opts), opts), opts), opts)
+      local code = convertToLilypond(source, format, opts)
+      printBefore(opts, code)
+      insertImages(compile(prepareCode(code, opts), opts), opts)
    end)
 end
 
