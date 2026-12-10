@@ -31,6 +31,12 @@ local function fileExists (path)
    return lfs.attributes(path, "mode") == "file"
 end
 
+-- Current font size in points, whether it was set as a plain number or as a
+-- measurement (e.g. by \font[size=12pt]{...}).
+local function currentFontSize ()
+   return SILE.types.measurement(SILE.settings:get("font.size")):tonumber()
+end
+
 local function dirExists (path)
    return lfs.attributes(path, "mode") == "directory"
 end
@@ -352,7 +358,29 @@ local function resolveOptions (options, defaultInline)
 
    local opts = {}
 
-   opts.staffsize = options.staffsize and SU.cast("number", options.staffsize) or setting("staffsize")
+   local insert = options.insert or setting("insert")
+   if SU.boolean(options.inline, setting("inline")) then insert = "inline" end
+   if SU.boolean(options.fullpage, setting("fullpage")) then insert = "fullpage" end
+   if defaultInline and not options.insert and options.inline == nil and options.fullpage == nil
+      and not setting("fullpage") then
+      insert = "inline"
+   end
+   opts.insert = insert
+   opts.fullpage = (insert == "fullpage")
+
+   -- Like lyluatex: staffsize 0 means "use the current font size", and
+   -- inline fragments default to a smaller staff (staffsize / 1.5).
+   local staffsize = options.staffsize and SU.cast("number", options.staffsize)
+      or setting("staffsize")
+   if staffsize == 0 then staffsize = currentFontSize() end
+   if insert == "inline" then
+      local inlinestaffsize = options.inlinestaffsize
+         and SU.cast("number", options.inlinestaffsize)
+         or setting("inlinestaffsize")
+      if inlinestaffsize == 0 then inlinestaffsize = staffsize / 1.5 end
+      staffsize = inlinestaffsize
+   end
+   opts.staffsize = staffsize
 
    local linewidth = options.linewidth or setting("linewidth")
    if linewidth and SU.cast("measurement", linewidth):tonumber() > 0 then
@@ -375,16 +403,6 @@ local function resolveOptions (options, defaultInline)
 
    opts.nocache = SU.boolean(options.nocache, setting("nocache"))
 
-   local insert = options.insert or setting("insert")
-   if SU.boolean(options.inline, setting("inline")) then insert = "inline" end
-   if SU.boolean(options.fullpage, setting("fullpage")) then insert = "fullpage" end
-   if defaultInline and not options.insert and options.inline == nil and options.fullpage == nil
-      and not setting("fullpage") then
-      insert = "inline"
-   end
-   opts.insert = insert
-   opts.fullpage = (insert == "fullpage")
-
    return opts
 end
 
@@ -401,8 +419,14 @@ function package:declareSettings ()
    SILE.settings:declare({
       parameter = "lilypond.staffsize",
       type = "number",
-      default = 20,
-      help = "Default staff size for LilyPond scores",
+      default = 0,
+      help = "Default staff size for LilyPond scores (0 means the current font size)",
+   })
+   SILE.settings:declare({
+      parameter = "lilypond.inlinestaffsize",
+      type = "number",
+      default = 0,
+      help = "Staff size for inline LilyPond fragments (0 means staffsize / 1.5)",
    })
    SILE.settings:declare({
       parameter = "lilypond.linewidth",

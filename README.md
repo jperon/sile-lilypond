@@ -112,7 +112,8 @@ transmet pas le contenu après une option nue : écrire `inline=true`, pas
 
 | Option | Défaut | Effet |
 | --- | --- | --- |
-| `staffsize` | `20` | taille de portée (`#(set-global-staff-size N)`) |
+| `staffsize` | `0` | taille de portée (`#(set-global-staff-size N)`) ; `0` = taille de police courante |
+| `inlinestaffsize` | `0` | taille de portée des fragments en ligne ; `0` = `staffsize` / 1.5 |
 | `linewidth` | largeur du cadre courant | largeur de ligne passée à LilyPond |
 | `indent` | `0pt` | indentation des systèmes |
 | `inline` | `false` | insère dans la ligne courante |
@@ -124,10 +125,19 @@ transmet pas le contenu après une option nue : écrire `inline=true`, pas
 | `nocache` | `false` | force la recompilation |
 
 Les réglages globaux correspondants s'appellent `lilypond.staffsize`,
-`lilypond.linewidth`, `lilypond.indent`, `lilypond.inline`,
-`lilypond.fullpage`, `lilypond.insert`, `lilypond.systemspacing`,
-`lilypond.tmpdir`, `lilypond.program` et `lilypond.nocache`. On les change
-avec `\set[parameter=...,value=...]` ou `\lilypondsetup[...]`.
+`lilypond.inlinestaffsize`, `lilypond.linewidth`, `lilypond.indent`,
+`lilypond.inline`, `lilypond.fullpage`, `lilypond.insert`,
+`lilypond.systemspacing`, `lilypond.tmpdir`, `lilypond.program` et
+`lilypond.nocache`. On les change avec `\set[parameter=...,value=...]` ou
+`\lilypondsetup[...]`.
+
+Comme avec `lyluatex`, `staffsize=0` (le défaut) reprend la taille de police
+du document au moment de l'appel : dans un document en 12 pt, la portée est
+gravée en 12. Les fragments insérés en ligne (`inline=true`, défaut de
+`\lilypond{...}`) utilisent en plus `inlinestaffsize`, qui vaut par défaut
+`staffsize` / 1.5 : ils sont donc plus petits que les blocs, comme avec
+`lyluatex`. Une valeur explicite de `staffsize` ou `inlinestaffsize` est
+utilisée telle quelle.
 
 ## Cache
 
