@@ -73,17 +73,21 @@ local function hashString (str)
 end
 
 local function runCommand (cmd)
-   local pipe = io.popen(cmd .. " 2>&1")
-   if not pipe then return false, "Could not run command: " .. cmd end
-   local output = pipe:read("*a") or ""
-   local a, b, c = pipe:close()
+   -- os.execute gives a reliable exit status (LuaJIT's io.popen:close always
+   -- reports success), so capture the output through a temporary file.
+   local tmp = os.tmpname()
+   local status = os.execute(cmd .. " > " .. shellquote(tmp) .. " 2>&1")
+   local file = io.open(tmp, "r")
+   local output = file and file:read("*a") or ""
+   if file then file:close() end
+   os.remove(tmp)
    local success
-   if a == true then
+   if status == true then
       success = true
-   elseif type(a) == "number" then
-      success = (a == 0)
-   elseif a == nil and b == "exit" and c == 0 then
-      success = true
+   elseif type(status) == "number" then
+      local code = status
+      if code >= 256 then code = math.floor(code / 256) end
+      success = (code == 0)
    else
       success = false
    end
@@ -129,6 +133,33 @@ local function pushKern (width)
          typesetter.frame:advanceWritingDirection(node.width)
       end,
    })
+end
+
+local function expandHome (path)
+   if path:sub(1, 1) == "~" then
+      return (os.getenv("HOME") or "") .. path:sub(2)
+   end
+   return path
+end
+
+-- Comma-separated list (SILE option values keep braces out of the game; use
+-- quotes for values containing commas).
+local function splitList (value)
+   local list = {}
+   for item in tostring(value):gmatch("[^,]+") do
+      item = item:match("^%s*(.-)%s*$")
+      if item ~= "" then list[#list + 1] = expandHome(item) end
+   end
+   return list
+end
+
+local function locateFile (path, includepaths)
+   if fileExists(path) then return path end
+   for _, dir in ipairs(includepaths or {}) do
+      local candidate = dir:gsub("/$", "") .. "/" .. path
+      if fileExists(candidate) then return candidate end
+   end
+   return SILE.resolveFile(path)
 end
 
 -- Serialize a SILE content AST back to something that looks like the
@@ -225,6 +256,18 @@ local function layoutBlock (opts)
    if SU.boolean(opts.nostaffsymbol) then
       lines[#lines + 1] = '\\context { \\Staff \\remove "Staff_symbol_engraver" }'
    end
+   if opts.fixbrackets then
+      lines[#lines + 1] = table.concat({
+         "\\context {",
+         "  \\Score",
+         "  \\override SystemStartBracket.after-line-breaking =",
+         "  #(lambda (grob)",
+         "    (let ((Y-off (ly:grob-property grob 'Y-extent)))",
+         "      (ly:grob-set-property! grob 'Y-extent",
+         "        (cons (- (car Y-off) 1.7) (+ (cdr Y-off) 1.7)))))",
+         "}",
+      }, "\n  ")
+   end
    if #lines == 0 then return nil end
    return "\\layout {\n  " .. table.concat(lines, "\n  ") .. "\n}"
 end
@@ -257,42 +300,116 @@ local function fontsBlock (opts)
       :format(rm, sf, tt)
 end
 
-local function lilypondSource (code, opts)
+-- Current page number for LilyPond's first-page-number, when SILE has a
+-- folio counter.
+local function currentPageNumber ()
+   local counters = SILE.scratch and SILE.scratch.counters
+   local folio = counters and counters.folio
+   return folio and folio.value or 1
+end
+
+-- Everything written before the user's code (preamble, paper, layout).
+local function sourcePrefix (opts, code)
+   local pieces = {}
+   if opts.lyversion ~= "" then
+      pieces[#pieces + 1] = ('\\version "%s"'):format(opts.lyversion)
+   end
+   if opts.language ~= "" then
+      pieces[#pieces + 1] = ('\\language "%s"'):format(opts.language)
+   end
+   if opts.includeHeader then
+      pieces[#pieces + 1] = ('\\include "%s"'):format(opts.includeHeader)
+   end
    local layout = layoutBlock(opts)
    local fonts = fontsBlock(opts)
+   pieces[#pieces + 1] = ("#(set-global-staff-size %s)"):format(opts.staffsize)
    if opts.fullpage then
-      local parts = {}
-      if fonts then parts[#parts + 1] = "\\paper {\n" .. fonts .. "\n}" end
-      if layout then parts[#parts + 1] = layout end
-      parts[#parts + 1] = code
-      return table.concat(parts, "\n")
+      local paper = {}
+      local frame = SILE.typesetter.frame
+      local frameWidth = frame and frame:getLineWidth():tonumber() or 400
+      local frameHeight = frame and frame:getTargetLength():tonumber() or 600
+      if opts.papersize ~= "" then
+         paper[#paper + 1] = ('#(set-paper-size "%s")'):format(opts.papersize)
+      else
+         local pw = opts.paperwidth > 0 and opts.paperwidth or frameWidth
+         local ph = opts.paperheight > 0 and opts.paperheight or frameHeight
+         paper[#paper + 1] = ("paper-width = %.4f\\pt"):format(pw)
+         paper[#paper + 1] = ("paper-height = %.4f\\pt"):format(ph)
+      end
+      paper[#paper + 1] = ("top-margin = %.4f\\pt"):format(opts.extratop)
+      paper[#paper + 1] = ("bottom-margin = %.4f\\pt"):format(opts.extrabottom)
+      paper[#paper + 1] = "print-page-number = ##" .. (opts.printpagenumber and "t" or "f")
+      paper[#paper + 1] = "print-first-page-number = ##" .. (opts.printfirstpagenumber and "t" or "f")
+      paper[#paper + 1] = "first-page-number = "
+         .. (opts.firstpagenumber ~= "" and opts.firstpagenumber or tostring(currentPageNumber()))
+      if opts.systemcount > 0 then
+         paper[#paper + 1] = "system-count = " .. opts.systemcount
+      end
+      if fonts then paper[#paper + 1] = fonts end
+      pieces[#pieces + 1] = "\\paper {\n  " .. table.concat(paper, "\n  ") .. "\n}"
+   else
+      pieces[#pieces + 1] = systemsPreamble()
+      local paper = {
+         ("line-width = %.4f\\pt"):format(opts.linewidth),
+         ("indent = %.4f\\pt"):format(opts.indent),
+      }
+      if opts.raggedright ~= nil then
+         paper[#paper + 1] = "ragged-right = ##" .. (opts.raggedright and "t" or "f")
+      end
+      if opts.systemcount > 0 then
+         paper[#paper + 1] = "system-count = " .. opts.systemcount
+      end
+      if fonts then paper[#paper + 1] = fonts end
+      pieces[#pieces + 1] = "\\paper {\n  " .. table.concat(paper, "\n  ") .. "\n}"
    end
-   local paper = {
-      ("  line-width = %.4f\\pt"):format(opts.linewidth),
-      ("  indent = %.4f\\pt"):format(opts.indent),
-   }
-   if opts.raggedright ~= nil then
-      paper[#paper + 1] = "  ragged-right = ##" .. (opts.raggedright and "t" or "f")
-   end
-   if opts.systemcount > 0 then
-      paper[#paper + 1] = "  system-count = " .. opts.systemcount
-   end
-   if fonts then
-      paper[#paper + 1] = fonts:gsub("\n", "\n  ")
-   end
-   local pieces = {
-      systemsPreamble(),
-      ("#(set-global-staff-size %s)"):format(opts.staffsize),
-      "\\paper {\n" .. table.concat(paper, "\n") .. "\n}",
-   }
    if layout then pieces[#pieces + 1] = layout end
    -- A top-level \header before a \book applies to the implicit book that
    -- wraps it and may cause warnings; skip it when the user provides a book.
-   if not code:find("\\book", 1, true) then
+   if not opts.fullpage and not code:find("\\book", 1, true) then
       pieces[#pieces + 1] = "\\header { tagline = ##f }"
    end
-   pieces[#pieces + 1] = code
    return table.concat(pieces, "\n") .. "\n"
+end
+
+local function lilypondSource (code, opts)
+   local parts = { sourcePrefix(opts, code) }
+   if opts.includeBefore then
+      parts[#parts + 1] = ('\\include "%s"'):format(opts.includeBefore)
+   end
+   parts[#parts + 1] = code
+   if opts.includeAfter then
+      parts[#parts + 1] = ('\\include "%s"'):format(opts.includeAfter)
+   end
+   if opts.includeFooter then
+      parts[#parts + 1] = ('\\include "%s"'):format(opts.includeFooter)
+   end
+   return table.concat(parts, "\n") .. "\n"
+end
+
+-- lyluatex's write-headers: export the generated preamble to a .ily file so
+-- the score can be previewed in the layout of the document.
+local function writeHeaders (opts, inputFile)
+   if opts.writeheaders == "" then return end
+   if not inputFile then
+      SU.warn("Ignoring 'write-headers' for non-file score.")
+      return
+   end
+   local dest = opts.writeheaders
+   local path
+   if dest:match("%.[%w]+$") then
+      path = dest
+   else
+      local base = inputFile:match("([^/]+)%.[^.]*$") or inputFile:match("([^/]+)$")
+      path = dest:gsub("/$", "") .. "/" .. base .. "-lyluatex-headers.ily"
+   end
+   ensureDir(path:match("^(.*)/[^/]+$") or ".")
+   local file = io.open(path, "w")
+   if not file then
+      SU.warn("Could not write headers to " .. path)
+      return
+   end
+   file:write(sourcePrefix(opts, ""))
+   file:close()
 end
 
 -- ---------------------------------------------------------------------------
@@ -600,16 +717,30 @@ local function compile (code, opts)
       "-dinclude-eps-fonts",
       "-dseparate-page-formats=pdf",
    }
-   if opts.includedir then
-      cmdParts[#cmdParts + 1] = "-I " .. shellquote(opts.includedir)
+   local includeDirs = {}
+   if opts.includedir then includeDirs[#includeDirs + 1] = opts.includedir end
+   for _, dir in ipairs(opts.includepaths or {}) do includeDirs[#includeDirs + 1] = dir end
+   for _, dir in ipairs(includeDirs) do
+      cmdParts[#cmdParts + 1] = "-I " .. shellquote(dir)
    end
    cmdParts[#cmdParts + 1] = "-o " .. shellquote(prefix)
    cmdParts[#cmdParts + 1] = shellquote(lyfile)
    local cmd = table.concat(cmdParts, " ")
 
    local ok, output = runCommand(cmd)
+   if opts.debug then
+      local log = io.open(prefix .. ".log", "w")
+      if log then
+         log:write(output)
+         log:close()
+      end
+   end
    local files = collectOutputs(prefix)
    if not ok or #files == 0 then
+      if opts.showfailed then
+         SU.warn("LilyPond failed to compile the score.\n" .. output)
+         return nil
+      end
       SU.error(table.concat({
          "LilyPond compilation failed",
          "  command: " .. cmd,
@@ -721,9 +852,57 @@ local function insertImages (files, opts)
    end
 end
 
--- ---------------------------------------------------------------------------
--- Options
--- ---------------------------------------------------------------------------
+-- lyluatex's print-only / do-not-print: a comma-separated list of numbers and
+-- ranges (M-N, N-M, N-) applied to systems, or pages with insert=fullpage.
+local function parseSelection (spec, count)
+   local list = {}
+   local function addItem (item)
+      item = item:gsub("%s", "")
+      if item == "" then return end
+      local from, to = item:match("^(%d+)%-(%d*)$")
+      if from then
+         from = tonumber(from)
+         to = to == "" and count or tonumber(to)
+         local step = from <= to and 1 or -1
+         for i = from, to, step do list[#list + 1] = i end
+      else
+         local n = tonumber(item)
+         if n then list[#list + 1] = n
+         else SU.warn("Invalid system/page selection: " .. item) end
+      end
+   end
+   for item in tostring(spec):gmatch("[^,]+") do addItem(item) end
+   return list
+end
+
+local function selectFiles (files, opts)
+   local count = #files
+   local keep = {}
+   if opts.printonly ~= "" then
+      for _, n in ipairs(parseSelection(opts.printonly, count)) do keep[n] = true end
+   else
+      for i = 1, count do keep[i] = true end
+   end
+   if opts.donotprint ~= "" then
+      for _, n in ipairs(parseSelection(opts.donotprint, count)) do keep[n] = nil end
+   end
+   for n in pairs(keep) do
+      if n < 1 or n > count then
+         SU.warn(("Requested system/page %d but the score has %d."):format(n, count))
+      end
+   end
+   local selected = {}
+   for i = 1, count do
+      if keep[i] then selected[#selected + 1] = files[i] end
+   end
+   return selected
+end
+
+local function render (code, opts)
+   local files = compile(code, opts)
+   if not files then return end
+   insertImages(selectFiles(files, opts), opts)
+end
 
 -- Canonical option names follow lyluatex (see docs/options.md). The names
 -- this package used before are kept as silent aliases, as are lyluatex's
@@ -762,6 +941,28 @@ local OPTION_SPECS = {
    { name = "addversion", type = "boolean", default = false },
    { name = "intertext", type = "string", default = "" },
    { name = "printfilename", type = "boolean", default = false },
+   { name = "print-only", type = "string", default = "" },
+   { name = "do-not-print", type = "string", default = "" },
+   { name = "language", type = "string", default = "" },
+   { name = "ly-version", type = "string", default = "" },
+   { name = "includepaths", type = "string", default = "./" },
+   { name = "write-headers", type = "string", default = "" },
+   { name = "debug", type = "boolean", default = false },
+   { name = "showfailed", type = "boolean", default = false },
+   { name = "papersize", type = "string", default = "" },
+   { name = "paperwidth", type = "length", default = 0 },
+   { name = "paperheight", type = "length", default = 0 },
+   { name = "extra-top-margin", type = "length", default = 0 },
+   { name = "extra-bottom-margin", type = "length", default = 0 },
+   { name = "print-page-number", type = "boolean", default = false },
+   { name = "first-page-number", type = "string", default = "" },
+   { name = "print-first-page-number", type = "boolean", default = true },
+   { name = "fix_badly_cropped_staffgroup_brackets", type = "boolean", default = false,
+      negations = { "nofix_badly_cropped_staffgroup_brackets" } },
+   { name = "include_before_body", type = "string", default = "" },
+   { name = "include_after_body", type = "string", default = "" },
+   { name = "include_header", type = "string", default = "" },
+   { name = "include_footer", type = "string", default = "" },
    { name = "tmpdir", type = "string", default = "tmp-ly" },
    { name = "program", type = "string", default = "lilypond" },
    { name = "converter", type = "string", default = "scoretk" },
@@ -819,10 +1020,12 @@ local function resolveOptions (options, kind)
       opts[spec.name] = setting(spec.name)
    end
    for key, value in pairs(options or {}) do
-      local name, val = normalizeOption(key, value)
-      if name and val ~= nil then
-         if SPECS[name] then opts[name] = val
-         else SU.warn("Unknown LilyPond option: " .. key) end
+      if key ~= "format" and key ~= "type" then
+         local name, val = normalizeOption(key, value)
+         if name and val ~= nil then
+            if SPECS[name] then opts[name] = val
+            else SU.warn("Unknown LilyPond option: " .. key) end
+         end
       end
    end
 
@@ -952,6 +1155,32 @@ local function resolveOptions (options, kind)
    opts.addversion = SU.boolean(opts.addversion)
    opts.intertext = tostring(opts.intertext)
    opts.printfilename = SU.boolean(opts.printfilename)
+   opts.includepaths = splitList(opts.includepaths)
+   opts.language = tostring(opts.language)
+   opts.lyversion = tostring(opts["ly-version"])
+   opts.writeheaders = tostring(opts["write-headers"])
+   opts.debug = SU.boolean(opts.debug)
+   opts.showfailed = SU.boolean(opts.showfailed)
+   opts.printonly = tostring(opts["print-only"])
+   opts.donotprint = tostring(opts["do-not-print"])
+   opts.papersize = tostring(opts.papersize)
+   opts.paperwidth = SU.cast("measurement", opts.paperwidth):tonumber()
+   opts.paperheight = SU.cast("measurement", opts.paperheight):tonumber()
+   opts.extratop = SU.cast("measurement", opts["extra-top-margin"]):tonumber()
+   opts.extrabottom = SU.cast("measurement", opts["extra-bottom-margin"]):tonumber()
+   opts.printpagenumber = SU.boolean(opts["print-page-number"])
+   opts.printfirstpagenumber = SU.boolean(opts["print-first-page-number"])
+   opts.firstpagenumber = tostring(opts["first-page-number"])
+   opts.fixbrackets = SU.boolean(opts["fix_badly_cropped_staffgroup_brackets"])
+   local function includeFile (name)
+      local value = tostring(opts[name])
+      if value == "" or value == "false" then return nil end
+      return value
+   end
+   opts.includeHeader = includeFile("include_header")
+   opts.includeFooter = includeFile("include_footer")
+   opts.includeBefore = includeFile("include_before_body")
+   opts.includeAfter = includeFile("include_after_body")
 
    opts.tmpdir = tostring(opts.tmpdir)
    opts.program = tostring(opts.program)
@@ -1074,7 +1303,7 @@ function package:registerCommands ()
       local opts = resolveOptions(options, kind)
       local code = astToSource(content)
       printBefore(opts, code)
-      insertImages(compile(prepareCode(code, opts), opts), opts)
+      render(prepareCode(code, opts), opts)
    end, "Typeset a LilyPond music fragment")
 
    self:registerCommand("lilypondfile", function (options, content)
@@ -1082,17 +1311,21 @@ function package:registerCommands ()
       if path == "" then
          SU.error("\\lilypondfile requires a file path")
       end
-      local resolved = SILE.resolveFile(path) or path
+      local opts = resolveOptions(options, "file")
+      local resolved = locateFile(path, opts.includepaths)
+      if not resolved then
+         SU.error("Could not open LilyPond file: " .. path)
+      end
       local file = io.open(resolved, "r")
       if not file then
          SU.error("Could not open LilyPond file: " .. path)
       end
       local code = file:read("*a")
       file:close()
-      local opts = resolveOptions(options, "file")
       opts.includedir = resolved:match("^(.*)/[^/]*$")
+      writeHeaders(opts, resolved)
       printBefore(opts, code, resolved:match("[^/]*$"))
-      insertImages(compile(prepareCode(code, opts), opts), opts)
+      render(prepareCode(code, opts), opts)
    end, "Typeset a LilyPond file")
 
    self:registerCommand("musicfile", function (options, content)
@@ -1108,12 +1341,17 @@ function package:registerCommands ()
          SU.error("Could not determine the music format of " .. path
             .. "; use format=abc, mei, musicxml, mxl, midi, mscz, mscx or ly")
       end
-      local source, resolved = readFile(path)
       local opts = resolveOptions(options, "file")
+      local resolved = locateFile(path, opts.includepaths)
+      if not resolved then
+         SU.error("Could not open music file: " .. path)
+      end
+      local source = readFile(resolved)
       opts.includedir = resolved:match("^(.*)/[^/]*$")
       local code = convertToLilypond(source, format, opts)
+      writeHeaders(opts, resolved)
       printBefore(opts, code, resolved:match("[^/]*$"))
-      insertImages(compile(prepareCode(code, opts), opts), opts)
+      render(prepareCode(code, opts), opts)
    end, "Typeset a music file, converting it to LilyPond if needed")
 
    self:registerCommand("abc", function (options, content)
@@ -1121,7 +1359,7 @@ function package:registerCommands ()
       local opts = resolveOptions(options, "converted")
       local code = convertToLilypond(source, "abc", opts)
       printBefore(opts, code)
-      insertImages(compile(prepareCode(code, opts), opts), opts)
+      render(prepareCode(code, opts), opts)
    end, "Typeset a short ABC music fragment")
 
    self:registerCommand("lilypondsetup", function (options, _)
@@ -1193,7 +1431,7 @@ function package:registerRawHandlers ()
       local code = content[1] or ""
       local opts = resolveOptions(options, "raw")
       printBefore(opts, code)
-      insertImages(compile(prepareCode(code, opts), opts), opts)
+      render(prepareCode(code, opts), opts)
    end)
    -- One raw handler for every music format, so that short names like `abc`
    -- or `mei` do not collide with raw handlers of other packages.
@@ -1203,7 +1441,7 @@ function package:registerRawHandlers ()
       local opts = resolveOptions(options, "raw")
       local code = convertToLilypond(source, format, opts)
       printBefore(opts, code)
-      insertImages(compile(prepareCode(code, opts), opts), opts)
+      render(prepareCode(code, opts), opts)
    end)
 end
 
