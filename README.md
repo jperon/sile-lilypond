@@ -358,3 +358,7 @@ Le PDF produit est `examples/demo.pdf`.
 ## Licence
 
 MIT, voir `LICENSE`.
+
+LilyPond n'est pas distribué avec ce paquet : il est appelé comme programme
+externe et reste sous sa propre licence (GPL, voir
+[lilypond.org](https://lilypond.org/)).
