@@ -363,6 +363,7 @@ local function convertToLilypond (source, format, opts)
    local ok, output = runCommand(cmd)
    if not ok or not fileExists(rawfile) then
       os.remove(rawfile)
+      os.remove(srcfile)
       SU.error(table.concat({
          "Music conversion failed",
          "  command: " .. cmd,
