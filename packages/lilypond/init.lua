@@ -370,9 +370,13 @@ local function resolveOptions (options, defaultInline)
 
    -- Like lyluatex: staffsize 0 means "use the current font size", and
    -- inline fragments default to a smaller staff (staffsize / 1.5).
+   -- lyluatex computes lib.current_font_size()/39321.6, where
+   -- current_font_size is in scaled points (65536 sp = 1 pt) and
+   -- 39321.6 = 65536 * 0.6: the staff size is the font size in points
+   -- divided by 0.6 (12 pt -> 20), not the font size itself.
    local staffsize = options.staffsize and SU.cast("number", options.staffsize)
       or setting("staffsize")
-   if staffsize == 0 then staffsize = currentFontSize() end
+   if staffsize == 0 then staffsize = currentFontSize() / 0.6 end
    if insert == "inline" then
       local inlinestaffsize = options.inlinestaffsize
          and SU.cast("number", options.inlinestaffsize)

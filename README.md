@@ -112,7 +112,7 @@ transmet pas le contenu après une option nue : écrire `inline=true`, pas
 
 | Option | Défaut | Effet |
 | --- | --- | --- |
-| `staffsize` | `0` | taille de portée (`#(set-global-staff-size N)`) ; `0` = taille de police courante |
+| `staffsize` | `0` | taille de portée (`#(set-global-staff-size N)`) ; `0` = taille de police courante / 0.6 |
 | `inlinestaffsize` | `0` | taille de portée des fragments en ligne ; `0` = `staffsize` / 1.5 |
 | `linewidth` | largeur du cadre courant | largeur de ligne passée à LilyPond |
 | `indent` | `0pt` | indentation des systèmes |
@@ -132,8 +132,11 @@ Les réglages globaux correspondants s'appellent `lilypond.staffsize`,
 `\lilypondsetup[...]`.
 
 Comme avec `lyluatex`, `staffsize=0` (le défaut) reprend la taille de police
-du document au moment de l'appel : dans un document en 12 pt, la portée est
-gravée en 12. Les fragments insérés en ligne (`inline=true`, défaut de
+du document au moment de l'appel, divisée par 0.6 : `lyluatex` calcule
+`lib.current_font_size()/39321.6`, soit la taille de police en points
+(65536 sp = 1 pt) divisée par 0.6. Dans un document en 12 pt, la portée est
+donc gravée en 20, comme avec `lyluatex`. Les fragments insérés en ligne
+(`inline=true`, défaut de
 `\lilypond{...}`) utilisent en plus `inlinestaffsize`, qui vaut par défaut
 `staffsize` / 1.5 : ils sont donc plus petits que les blocs, comme avec
 `lyluatex`. Une valeur explicite de `staffsize` ou `inlinestaffsize` est
