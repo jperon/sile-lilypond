@@ -274,14 +274,17 @@ local function commentOutBlock (code, startpos, openpos)
    return nil, nil
 end
 
--- scoretk (and musicxml2ly) write their own \paper block and staff size,
--- which would override the frame width and staff size set by this package.
--- Neutralize them in the converted code, without touching the converters.
-local function neutralizeConvertedCode (code)
+-- Bump when the neutralization below changes, so that cached converted
+-- files from a previous version are not reused.
+local NEUTRALIZE_VERSION = 2
+
+-- Comment out every balanced block matching `pattern` (a Lua pattern whose
+-- match ends with the opening `{`).
+local function commentOutBlocks (code, pattern)
    local out = {}
    local pos = 1
    while true do
-      local s, e = code:find("\\paper%s*{", pos)
+      local s, e = code:find(pattern, pos)
       if not s then
          out[#out + 1] = code:sub(pos)
          break
@@ -295,9 +298,41 @@ local function neutralizeConvertedCode (code)
       out[#out + 1] = block
       pos = nextpos
    end
-   code = table.concat(out)
+   return table.concat(out)
+end
+
+-- Remove `key = "name"` when keep(name) is false.
+local function filterNameAssignment (code, key, keep)
+   local pattern = key .. "%s*=%s*\"([^\"]*)\""
+   return code:gsub(pattern, function (name)
+      if keep(name) then return nil end
+      return ""
+   end)
+end
+
+-- scoretk (and musicxml2ly) write their own \paper block and staff size,
+-- which would override the frame width and staff size set by this package.
+-- They also invent instrument names and, for inline fragments, a title and
+-- a time signature. Neutralize all of that in the converted code, without
+-- touching the converters.
+local function neutralizeConvertedCode (code, opts, source)
+   local inline = opts.insert == "inline"
+   code = commentOutBlocks(code, "\\paper%s*{")
    -- #(set-global-staff-size ...) would override our staff size too.
    code = code:gsub("#%(set%-global%-staff%-size%s+[%d%.]+%)", "")
+   if inline then
+      -- An inline fragment is not a complete score: no title, no meter.
+      code = commentOutBlocks(code, "\\header%s*{")
+      code = code:gsub("\\time%s+%d+/%d+", "")
+   end
+   -- Keep an instrument name only when it really appears in the source
+   -- (e.g. a MusicXML part-name); scoretk's defaults ("Voix 1", "Staff 1")
+   -- do not. Inline fragments never show instrument names.
+   local function keep (name)
+      return not inline and name ~= "" and source:find(name, 1, true) ~= nil
+   end
+   code = filterNameAssignment(code, "instrumentName", keep)
+   code = filterNameAssignment(code, "shortInstrumentName", keep)
    return code
 end
 
@@ -324,8 +359,10 @@ local function convertToLilypond (source, format, opts)
       program = converter
    end
    local version = converterVersion(program)
+   local mode = opts.insert == "inline" and "inline" or "block"
    local digest = hashString(table.concat({
-      "music-format", format, converter, version, "\0", source,
+      "music-format", format, converter, version, mode,
+      tostring(NEUTRALIZE_VERSION), "\0", source,
    }, "\0"))
    local lyfile = opts.tmpdir .. "/conv-" .. digest .. ".ly"
 
@@ -376,7 +413,7 @@ local function convertToLilypond (source, format, opts)
    local code = raw and raw:read("*a") or ""
    if raw then raw:close() end
    os.remove(rawfile)
-   code = neutralizeConvertedCode(code)
+   code = neutralizeConvertedCode(code, opts, source)
    local out = io.open(lyfile, "w")
    if not out then
       SU.error("Could not write converted music " .. lyfile)

@@ -200,7 +200,11 @@ couvre le contenu source, le format et la version du convertisseur
 Le `.ly` produit peut contenir son propre bloc `\paper` et sa propre taille de
 portée : le paquet les neutralise dans le code converti pour que la largeur du
 cadre, l'indentation et `staffsize` s'appliquent malgré tout (le convertisseur
-lui-même n'est pas modifié).
+lui-même n'est pas modifié). Les noms d'instrument inventés par le
+convertisseur (« Voix 1 », « Staff 1 ») sont retirés ; un nom qui figure
+réellement dans le fichier source (par exemple le `part-name` d'un MusicXML)
+est conservé. En mode en ligne, le titre, la métrique et les noms d'instrument
+sont aussi supprimés : le fragment ressemble à `\lilypond` en ligne.
 
 ## Écrire du code LilyPond
 
