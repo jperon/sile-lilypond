@@ -33,6 +33,31 @@ cp -r packages/lilypond ~/.local/share/sile/packages/
 export SILE_PATH=~/.local/share/sile
 ```
 
+### Avec Nix
+
+Le dépôt fournit un flake (`flake.nix`) : un paquet qui installe le module
+sous `share/sile/packages/lilypond`, un wrapper `sile` qui règle
+`SILE_PATH` et met `lilypond` dans le `PATH`, et un environnement de
+développement.
+
+```
+# exécuter SILE avec le paquet, sans installation
+nix run . -- examples/demo.sil
+
+# installer le wrapper dans le profil de l'utilisateur
+nix profile install .#default
+
+# construire puis utiliser le résultat directement
+nix build .#default
+./result/bin/sile examples/demo.sil
+
+# environnement de développement (sile, lilypond, poppler-utils)
+nix develop
+```
+
+`nix flake check` compile `examples/demo.sil` dans le bac à sable et vérifie
+que le PDF produit n'est pas vide.
+
 ## Commandes
 
 ```
