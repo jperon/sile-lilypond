@@ -90,6 +90,19 @@ local function runCommand (cmd)
    return success, output
 end
 
+-- Zero-width box used as a horizontal kern: it takes up room in the line
+-- but draws nothing.
+local function pushKern (width)
+   SILE.typesetter:pushHbox({
+      width = SILE.types.length(width),
+      height = SILE.types.length(0),
+      depth = SILE.types.length(0),
+      outputYourself = function (node, typesetter, _)
+         typesetter.frame:advanceWritingDirection(node.width)
+      end,
+   })
+end
+
 -- Serialize a SILE content AST back to something that looks like the
 -- original LilyPond source. SILE parses the content of \lilypond{...} and
 -- \begin{lilypond} as SIL, so commands, braced groups and text have to be
@@ -173,16 +186,20 @@ local function lilypondSource (code, opts)
    if opts.fullpage then
       return code
    end
+   local paper = {
+      ("  line-width = %.4f\\pt"):format(opts.linewidth),
+      ("  indent = %.4f\\pt"):format(opts.indent),
+   }
+   if opts.raggedright ~= nil then
+      paper[#paper + 1] = "  ragged-right = ##" .. (opts.raggedright and "t" or "f")
+   end
+   if opts.systemcount > 0 then
+      paper[#paper + 1] = "  system-count = " .. opts.systemcount
+   end
    local pieces = {
       systemsPreamble(),
       ("#(set-global-staff-size %s)"):format(opts.staffsize),
-      table.concat({
-         "\\paper {",
-         ("  line-width = %.4f\\pt"):format(opts.linewidth),
-         ("  indent = %.4f\\pt"):format(opts.indent),
-         "  ragged-right = ##t",
-         "}",
-      }, "\n"),
+      "\\paper {\n" .. table.concat(paper, "\n") .. "\n}",
    }
    -- A top-level \header before a \book applies to the implicit book that
    -- wraps it and may cause warnings; skip it when the user provides a book.
@@ -575,8 +592,14 @@ local function insertImages (files, opts)
       end
    else
       SILE.typesetter:leaveHmode()
+      local offset = opts.leftoffset or 0
+      if #files == 1 and opts.indent > 0 and files[1]:match("%-1%.pdf$") then
+         offset = offset - opts.indent
+         SU.warn("Deactivate indent for single-system score.")
+      end
       for i, src in ipairs(files) do
          local width = fittedWidth(src, opts.linewidth)
+         if offset ~= 0 then pushKern(offset) end
          SILE.call("img", { src = src, width = ("%.4fpt"):format(width) })
          SILE.typesetter:leaveHmode()
          if i < #files then
@@ -599,6 +622,16 @@ local OPTION_SPECS = {
    { name = "inline-staffsize", type = "measurement", default = 0, aliases = { "inlinestaffsize" } },
    { name = "line-width", type = "length", default = 0, aliases = { "linewidth" } },
    { name = "indent", type = "length", default = 0, negations = { "noindent" }, negatedValue = 0 },
+   { name = "autoindent", type = "boolean", default = true },
+   { name = "ragged-right", type = "string", default = "default", negations = { "noragged-right" } },
+   { name = "system-count", type = "integer", default = 0 },
+   { name = "quote", type = "boolean", default = false },
+   { name = "gutter", type = "length", default = "0.4in", aliases = { "exampleindent" } },
+   { name = "leftgutter", type = "length", default = 0 },
+   { name = "rightgutter", type = "length", default = 0 },
+   { name = "hpadding", type = "measurement", default = "0.75ex" },
+   { name = "valign", type = "string", default = "center" },
+   { name = "voffset", type = "measurement", default = 0 },
    { name = "tmpdir", type = "string", default = "tmp-ly" },
    { name = "program", type = "string", default = "lilypond" },
    { name = "converter", type = "string", default = "scoretk" },
@@ -696,6 +729,33 @@ local function resolveOptions (options, defaultInline)
    end
 
    opts.indent = SU.cast("measurement", opts.indent):tonumber()
+
+   local ragged = tostring(opts["ragged-right"])
+   if ragged == "" or ragged == "default" then
+      opts.raggedright = nil
+   else
+      opts.raggedright = SU.boolean(ragged)
+   end
+
+   opts.systemcount = SU.cast("integer", opts["system-count"])
+
+   opts.hpadding = SU.cast("measurement", opts.hpadding):tonumber()
+   opts.voffset = SU.cast("measurement", opts.voffset):tonumber()
+   opts.valign = tostring(opts.valign)
+
+   -- quote: shrink the line by the gutters and keep the score clear of the
+   -- left gutter, as lyluatex does with lilypond-book's quote option.
+   local quote = SU.boolean(opts.quote)
+   local left, right = 0, 0
+   if quote then
+      left = SU.cast("measurement", opts.leftgutter):tonumber()
+      if left == 0 then left = SU.cast("measurement", opts.gutter):tonumber() end
+      right = SU.cast("measurement", opts.rightgutter):tonumber()
+      if right == 0 then right = SU.cast("measurement", opts.gutter):tonumber() end
+      opts.linewidth = opts.linewidth - left - right
+   end
+   opts.quote = quote
+   opts.leftoffset = left
 
    opts.tmpdir = tostring(opts.tmpdir)
    opts.program = tostring(opts.program)
