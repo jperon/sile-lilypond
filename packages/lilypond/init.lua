@@ -7,7 +7,13 @@
 --   \lilypond[options]{code}
 --   \begin[options]{lilypond} ... \end{lilypond}
 --   \lilypondfile[options]{path.ly}
+--   \musicfile[options]{path.abc|mei|musicxml|...}
+--   \abc{code}
 --   \lilypondsetup[options]
+--
+-- Other music formats (ABC, MEI, MusicXML, MXL, MIDI, MuseScore) are first
+-- converted to LilyPond by scoretk (or, optionally, by LilyPond's own
+-- abc2ly/musicxml2ly/midi2ly), then handled like LilyPond code.
 --
 -- The LilyPond code is compiled to one PDF per system (or per page with
 -- insert=fullpage), then each PDF is inserted as an image.
@@ -184,6 +190,200 @@ local function lilypondSource (code, opts)
    end
    pieces[#pieces + 1] = code
    return table.concat(pieces, "\n") .. "\n"
+end
+
+-- ---------------------------------------------------------------------------
+-- Other music formats (converted to LilyPond)
+-- ---------------------------------------------------------------------------
+
+-- Formats understood by \musicfile: the key is the name used in format=,
+-- the value gives the file extension of the temporary input file and, when
+-- LilyPond itself can convert the format, the LilyPond converter program.
+local MUSIC_FORMATS = {
+   abc = { ext = "abc", lilypond = "abc2ly" },
+   mei = { ext = "mei" },
+   midi = { ext = "midi", lilypond = "midi2ly" },
+   mscx = { ext = "mscx" },
+   mscz = { ext = "mscz" },
+   musicxml = { ext = "musicxml", lilypond = "musicxml2ly" },
+   mxl = { ext = "mxl" },
+   ly = { ext = "ly" },
+}
+
+local EXTENSION_FORMATS = {
+   abc = "abc",
+   mei = "mei",
+   mid = "midi",
+   midi = "midi",
+   mscx = "mscx",
+   mscz = "mscz",
+   musicxml = "musicxml",
+   xml = "musicxml",
+   mxl = "mxl",
+   ly = "ly",
+}
+
+local function formatFromPath (path)
+   local ext = path:match("%.([^./]+)$")
+   return ext and EXTENSION_FORMATS[ext:lower()] or nil
+end
+
+local function readFile (path)
+   local resolved = SILE.resolveFile(path) or path
+   local file = io.open(resolved, "r")
+   if not file then
+      SU.error("Could not open music file: " .. path)
+   end
+   local content = file:read("*a")
+   file:close()
+   return content, resolved
+end
+
+-- Version of a converter program, used in the conversion cache key: a new
+-- scoretk build must not reuse the .ly files produced by the previous one.
+local converterVersions = {}
+local function converterVersion (program)
+   if converterVersions[program] ~= nil then
+      return converterVersions[program]
+   end
+   local ok, output = runCommand(shellquote(program) .. " --version")
+   local version = ok and output:match("(%d+%.%d+%.%d+)") or "unknown"
+   converterVersions[program] = version
+   return version
+end
+
+-- Comment out a balanced block starting at `start` (position of the opening
+-- text, whose first `{` is at `openpos`). Keeps line numbers by prefixing
+-- every line with a LilyPond comment.
+local function commentOutBlock (code, startpos, openpos)
+   local depth = 0
+   local i = openpos
+   while i <= #code do
+      local char = code:sub(i, i)
+      if char == "{" then
+         depth = depth + 1
+      elseif char == "}" then
+         depth = depth - 1
+         if depth == 0 then
+            local block = code:sub(startpos, i)
+            return "% " .. block:gsub("\n", "\n% "), i + 1
+         end
+      end
+      i = i + 1
+   end
+   return nil, nil
+end
+
+-- scoretk (and musicxml2ly) write their own \paper block and staff size,
+-- which would override the frame width and staff size set by this package.
+-- Neutralize them in the converted code, without touching the converters.
+local function neutralizeConvertedCode (code)
+   local out = {}
+   local pos = 1
+   while true do
+      local s, e = code:find("\\paper%s*{", pos)
+      if not s then
+         out[#out + 1] = code:sub(pos)
+         break
+      end
+      out[#out + 1] = code:sub(pos, s - 1)
+      local block, nextpos = commentOutBlock(code, s, e)
+      if not block then
+         out[#out + 1] = code:sub(s)
+         break
+      end
+      out[#out + 1] = block
+      pos = nextpos
+   end
+   code = table.concat(out)
+   -- #(set-global-staff-size ...) would override our staff size too.
+   code = code:gsub("#%(set%-global%-staff%-size%s+[%d%.]+%)", "")
+   return code
+end
+
+-- Convert `source` in `format` to LilyPond, using the converted file cache:
+-- the key covers the source, the format, the converter and its version.
+local function convertToLilypond (source, format, opts)
+   if format == "ly" then
+      return source
+   end
+   local info = MUSIC_FORMATS[format]
+   if not info then
+      SU.error("Unknown music format: " .. tostring(format))
+   end
+   local converter = opts.converter
+   local program, tool
+   if converter == "lilypond" then
+      tool = info.lilypond
+      if not tool then
+         SU.error("LilyPond has no converter for format " .. format
+            .. " (only abc, musicxml and midi)")
+      end
+      program = tool
+   else
+      program = converter
+   end
+   local version = converterVersion(program)
+   local digest = hashString(table.concat({
+      "music-format", format, converter, version, "\0", source,
+   }, "\0"))
+   local lyfile = opts.tmpdir .. "/conv-" .. digest .. ".ly"
+
+   if fileExists(lyfile) and not opts.nocache then
+      local file = io.open(lyfile, "r")
+      if file then
+         local code = file:read("*a")
+         file:close()
+         return code
+      end
+   end
+
+   ensureDir(opts.tmpdir)
+   local srcfile = opts.tmpdir .. "/conv-" .. digest .. "." .. info.ext
+   local src = io.open(srcfile, "wb")
+   if not src then
+      SU.error("Could not write music file " .. srcfile)
+   end
+   src:write(source)
+   src:close()
+
+   local rawfile = opts.tmpdir .. "/conv-" .. digest .. ".raw.ly"
+   local cmd
+   if converter == "lilypond" then
+      cmd = table.concat({
+         shellquote(program), "-o", shellquote(rawfile), shellquote(srcfile),
+      }, " ")
+   else
+      cmd = table.concat({
+         shellquote(program), shellquote(srcfile),
+         "--from", format, "--to", "ly",
+         "-o", shellquote(rawfile),
+      }, " ")
+   end
+   local ok, output = runCommand(cmd)
+   if not ok or not fileExists(rawfile) then
+      os.remove(rawfile)
+      SU.error(table.concat({
+         "Music conversion failed",
+         "  command: " .. cmd,
+         "  format:  " .. format,
+         "  output:",
+         output,
+      }, "\n"))
+   end
+   local raw = io.open(rawfile, "r")
+   local code = raw and raw:read("*a") or ""
+   if raw then raw:close() end
+   os.remove(rawfile)
+   code = neutralizeConvertedCode(code)
+   local out = io.open(lyfile, "w")
+   if not out then
+      SU.error("Could not write converted music " .. lyfile)
+   end
+   out:write(code)
+   out:close()
+   os.remove(srcfile)
+   return code
 end
 
 -- ---------------------------------------------------------------------------
@@ -400,6 +600,7 @@ local function resolveOptions (options, defaultInline)
 
    opts.tmpdir = options.tmpdir or setting("tmpdir")
    opts.program = options.program or setting("program")
+   opts.converter = options.converter or setting("converter")
 
    local spacing = options.systemspacing
    if spacing == nil then spacing = setting("systemspacing") end
@@ -455,6 +656,12 @@ function package:declareSettings ()
       type = "string",
       default = "lilypond",
       help = "LilyPond executable",
+   })
+   SILE.settings:declare({
+      parameter = "lilypond.converter",
+      type = "string",
+      default = "scoretk",
+      help = "Converter for other music formats: scoretk (or its path), or lilypond",
    })
    SILE.settings:declare({
       parameter = "lilypond.insert",
@@ -513,7 +720,32 @@ function package:registerCommands ()
       insertImages(compile(code, opts), opts)
    end, "Typeset a LilyPond file")
 
-   self:registerCommand("lilypondsetup", function (options, _)
+   self:registerCommand("musicfile", function (options, content)
+      local path = astToSource(content):match("^%s*(.-)%s*$")
+      if path == "" then
+         SU.error("\\musicfile requires a file path")
+      end
+      local format = options.format
+      if format == nil or format == "auto" then
+         format = formatFromPath(path)
+      end
+      if not format then
+         SU.error("Could not determine the music format of " .. path
+            .. "; use format=abc, mei, musicxml, mxl, midi, mscz, mscx or ly")
+      end
+      local source, resolved = readFile(path)
+      local opts = resolveOptions(options)
+      opts.includedir = resolved:match("^(.*)/[^/]*$")
+      insertImages(compile(convertToLilypond(source, format, opts), opts), opts)
+   end, "Typeset a music file, converting it to LilyPond if needed")
+
+   self:registerCommand("abc", function (options, content)
+      local source = astToSource(content)
+      local opts = resolveOptions(options, true)
+      insertImages(compile(convertToLilypond(source, "abc", opts), opts), opts)
+   end, "Typeset a short ABC music fragment")
+
+   self:registerCommand("lilypondsetup", function (options, _) 
       local keys = {}
       for key in pairs(options) do keys[#keys + 1] = key end
       table.sort(keys)
@@ -534,6 +766,14 @@ function package:registerRawHandlers ()
       local opts = resolveOptions(options)
       insertImages(compile(code, opts), opts)
    end)
+   for _, name in ipairs({ "abc", "mei", "musicxml" }) do
+      local format = name
+      self:registerRawHandler(format, function (options, content)
+         local source = content[1] or ""
+         local opts = resolveOptions(options)
+         insertImages(compile(convertToLilypond(source, format, opts), opts), opts)
+      end)
+   end
 end
 
 return package
