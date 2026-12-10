@@ -914,6 +914,8 @@ local OPTION_SPECS = {
    { name = "line-width", type = "length", default = 0, aliases = { "linewidth" } },
    { name = "indent", type = "length", default = 0, negations = { "noindent" }, negatedValue = 0 },
    { name = "autoindent", type = "boolean", default = true },
+   { name = "fullpagealign", type = "string", default = "crop" },
+   { name = "autoindent", type = "boolean", default = true },
    { name = "ragged-right", type = "string", default = "default", negations = { "noragged-right" } },
    { name = "system-count", type = "integer", default = 0 },
    { name = "quote", type = "boolean", default = false },
@@ -1090,6 +1092,12 @@ local function resolveOptions (options, kind)
    opts.hpadding = SU.cast("measurement", opts.hpadding):tonumber()
    opts.voffset = SU.cast("measurement", opts.voffset):tonumber()
    opts.valign = tostring(opts.valign)
+   opts.autoindent = SU.boolean(opts.autoindent)
+   local fullpagealign = tostring(opts.fullpagealign)
+   if fullpagealign ~= "crop" and fullpagealign ~= "" then
+      SU.warn("fullpagealign=" .. fullpagealign .. " is not implemented under SILE; using crop.")
+   end
+   opts.fullpagealign = "crop"
 
    -- quote: shrink the line by the gutters and keep the score clear of the
    -- left gutter, as lyluatex does with lilypond-book's quote option.

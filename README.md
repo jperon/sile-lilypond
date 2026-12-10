@@ -62,14 +62,14 @@ que le PDF produit n'est pas vide.
 ## Commandes
 
 ```
-\lilypond[options]{code}
+\lilypond[options]{code}          % alias : \lily
 \begin[options]{lilypond}
   code
 \end{lilypond}
-\lilypondfile[options]{chemin/vers/fichier.ly}
+\lilypondfile[options]{chemin/vers/fichier.ly}   % alias : \includely
 \musicfile[options]{chemin/vers/fichier.abc}
 \abc{code ABC}
-\lilypondsetup[options]
+\lilypondsetup[options]           % alias : \lysetup
 ```
 
 - `\lilypond{...}` insère un court fragment, en ligne par défaut (comme
@@ -81,12 +81,18 @@ que le PDF produit n'est pas vide.
 - `\lilypondsetup[...]` change les réglages globaux (voir la liste des
   options ci-dessous).
 
-Seul `fullpage=true` passe le code tel quel à LilyPond. Un fichier complet
-(contenant un bloc `\score` ou `\book`) reçoit lui aussi le préambule, la
-taille de portée et le bloc `\paper` (largeur de ligne = largeur du cadre,
-indentation) : il est donc gravé à la largeur du cadre, pas à une largeur
-A4 par défaut. Un bloc `\paper` présent dans le fichier utilisateur, placé
-après, garde la priorité : s'il redéfinit `line-width` ou `paper-width`,
+Les noms de commandes de lyluatex sont acceptés : `\lily` (comme
+`\lilypond`), `\includely` (comme `\lilypondfile`) et `\lysetup` (comme
+`\lilypondsetup`).
+
+`fullpage=true` est le mode le plus direct : le code est passé à LilyPond
+presque tel quel, avec un bloc `\paper` réglé sur la géométrie de la page SILE
+(et les options `papersize`, `paperwidth`, `print-page-number`, etc.). Un
+fichier complet (contenant un bloc `\score` ou `\book`) reçoit lui aussi le
+préambule, la taille de portée et le bloc `\paper` (largeur de ligne = largeur
+du cadre, indentation) : il est donc gravé à la largeur du cadre, pas à une
+largeur A4 par défaut. Un bloc `\paper` présent dans le fichier utilisateur,
+placé après, garde la priorité : s'il redéfinit `line-width` ou `paper-width`,
 c'est lui qui l'emporte (comportement voulu de LilyPond). Pour un fichier
 contenant un bloc `\book`, l'en-tête `tagline` n'est pas injecté.
 
@@ -101,8 +107,11 @@ Modes (`insert`) :
 
 - `systems` (défaut pour `\begin{lilypond}` et `\lilypondfile`) : un
   système par boîte, avec `systemspacing` entre les systèmes.
-- `inline` (défaut pour `\lilypond`) : les systèmes sont insérés dans la
-  ligne courante, sans saut de paragraphe.
+- `inline` (défaut pour `\lilypond`) : seul le premier système est inséré
+  dans la ligne courante, sans saut de paragraphe (comme lyluatex, qui
+  avertit si la partition en a plusieurs).
+- `bare-inline` : comme `inline`, avec `nostaff` (pas de lignes de portée,
+  de clé ni de métrique).
 - `fullpage` : la partition est mise en page par LilyPond (pages entières)
   et chaque page est insérée sur une page du document, mise à l'échelle
   pour tenir dans le cadre.
@@ -111,40 +120,132 @@ Modes (`insert`) :
 
 Les options se donnent entre crochets, avec `=valeur` (SILE 0.15 ne
 transmet pas le contenu après une option nue : écrire `inline=true`, pas
-`inline`). Elles écrasent les réglages globaux du même nom.
+`inline`). Elles écrasent les réglages globaux du même nom. L'interface suit
+celle de lyluatex : mêmes noms, même sémantique. Les anciens noms de
+sile-lilypond (`linewidth`, `inlinestaffsize`, `nocache`) restent des alias
+silencieux, ainsi que les formes négatives de lyluatex (`nofragment`,
+`noindent`, `noragged-right`, `norelative`).
+
+Les réglages globaux se changent avec `\lilypondsetup[...]` (alias
+`\lysetup`) ou `\set[parameter=lilypond.<option>,value=...]`, sous les noms
+`lilypond.staffsize`, `lilypond.line-width`, etc. La table complète des
+options de lyluatex (y compris celles qui sont sans objet sous SILE) est
+dans `docs/options.md`.
+
+### Insertion et sélection
+
+| Option | Défaut | Effet |
+| --- | --- | --- |
+| `insert` | `systems` (`inline` pour `\lilypond`) | `systems`, `inline`, `bare-inline` (= `inline` + `nostaff`) ou `fullpage` |
+| `print-only` | | systèmes (ou pages en `fullpage`) à imprimer : `2`, `2-5`, `5-2`, `2-`, liste `"1,3-5"` |
+| `do-not-print` | | systèmes/pages à retirer, même syntaxe |
+| `fullpagealign` | `crop` | `crop` ; `staffline` n'est pas implémentée (avertissement) |
+
+### Musique en ligne
+
+| Option | Défaut | Effet |
+| --- | --- | --- |
+| `hpadding` | `0.75ex` | espace horizontal à gauche et à droite du fragment |
+| `valign` | `center` | alignement vertical : `top`, `center` ou `bottom` |
+| `voffset` | `0pt` | décalage vertical ajouté à l'alignement |
+
+### Dimensions et mise en page
 
 | Option | Défaut | Effet |
 | --- | --- | --- |
 | `staffsize` | `0` | taille de portée (`#(set-global-staff-size N)`) ; `0` = taille de police courante / 0.6 |
-| `inlinestaffsize` | `0` | taille de portée des fragments en ligne ; `0` = `staffsize` / 1.5 |
-| `linewidth` | largeur du cadre courant | largeur de ligne passée à LilyPond |
-| `indent` | `0pt` | indentation des systèmes |
-| `inline` | `false` | insère dans la ligne courante |
-| `fullpage` | `false` | compile et insère des pages entières |
-| `insert` | `systems` | `systems`, `inline` ou `fullpage` |
-| `systemspacing` | `12pt` | espace vertical entre systèmes |
-| `tmpdir` | `tmp-ly` | répertoire du cache de compilation |
+| `inline-staffsize` | `0` | taille de portée des fragments en ligne ; `0` = `staffsize` / 1.5 |
+| `line-width` | largeur du cadre | largeur de ligne passée à LilyPond (ancien nom : `linewidth`) |
+| `indent` | `0pt` | indentation du premier système (`noindent` = `0pt`) |
+| `ragged-right` | `default` | `default` (comportement LilyPond), `true` ou `false` (`noragged-right` = `false`) |
+| `system-count` | `0` | force LilyPond à produire N systèmes |
+| `quote` | `false` | réduit la largeur de `gutter` de chaque côté et décale la partition |
+| `gutter` | `0.4in` | marge des partitions « citées » (`exampleindent` est un alias) |
+| `leftgutter`, `rightgutter` | `gutter` | marges gauche/droite des partitions « citées » |
+| `papersize` | page SILE | `fullpage` : taille de papier LilyPond (nom LilyPond, p. ex. `a5`) |
+| `paperwidth`, `paperheight` | cadre SILE | `fullpage` : dimensions de la page LilyPond |
+| `extra-top-margin`, `extra-bottom-margin` | `0pt` | `fullpage` : marges supplémentaires |
+| `print-page-number` | `false` | `fullpage` : numéros de page imprimés par LilyPond |
+| `first-page-number` | page courante | `fullpage` : premier numéro de page |
+| `print-first-page-number` | `true` | `fullpage` : numéro sur la première page |
+
+`autoindent` (compensation de protrusion) est acceptée mais sans effet :
+sous SILE, les systèmes sont des images mises à l'échelle, sans protrusion
+mesurable séparément.
+
+### Enroulement du code
+
+| Option | Défaut | Effet |
+| --- | --- | --- |
+| `fragment` | `true` (commande/environnement), `false` (fichier) | entoure le code de `{ }` (`nofragment` = `false`) |
+| `relative` | `false` | `\relative c[octaves] { … }` ; `true` = `1`, nombre positif = apostrophes, négatif = virgules (`norelative` = `false`) |
+
+Un bloc `\book`, `\header`, `\layout`, `\paper` ou `\score` dans le code
+désactive automatiquement `fragment` et `relative`.
+
+### Polices
+
+| Option | Défaut | Effet |
+| --- | --- | --- |
+| `pass-fonts` | `false` | transmet les polices du document à LilyPond (texte, paroles, titres) |
+| `current-font` | police courante | famille utilisée comme police courante |
+| `current-font-as-main` | `false` | utilise `current-font` comme police principale (serif) |
+| `rmfamily`, `sffamily`, `ttfamily` | police du document | familles romain, sans empattement, monospace passées à LilyPond |
+
+Sous SILE il n'y a qu'une famille courante : par défaut, les trois familles
+LilyPond reçoivent la police du document. Donner l'une de ces options active
+implicitement `pass-fonts`.
+
+### Affichage de la portée
+
+| Option | Défaut | Effet |
+| --- | --- | --- |
+| `noclef` | `false` | pas de clé |
+| `notimesig` | `false` | pas de mesure (chiffre de métrique) |
+| `nostaffsymbol` | `false` | pas de lignes de portée |
+| `notiming` | `false` | pas de gestion du rythme (`timing = ##f`) |
+| `notime` | `false` | préréglage : `notimesig` + `notiming` |
+| `nostaff` | `false` | préréglage : `nostaffsymbol` + `notimesig` + `noclef` |
+
+### Langue
+
+| Option | Défaut | Effet |
+| --- | --- | --- |
+| `language` | | langue d'entrée LilyPond, p. ex. `français` (`\language "…"`) |
+
+### Code LilyPond imprimé
+
+| Option | Défaut | Effet |
+| --- | --- | --- |
+| `verbatim` | `false` | imprime le code LilyPond avant la partition |
+| `addversion` | `false` | imprime la version de LilyPond avant le code |
+| `intertext` | | texte entre le code imprimé et la partition |
+| `printfilename` | `false` | imprime le nom du fichier avant la partition |
+
+### Divers
+
+| Option | Défaut | Effet |
+| --- | --- | --- |
 | `program` | `lilypond` | exécutable LilyPond |
-| `converter` | `scoretk` | convertisseur des autres formats (`scoretk` ou `lilypond`) |
-| `nocache` | `false` | force la recompilation |
+| `tmpdir` | `tmp-ly` | répertoire du cache de compilation |
+| `includepaths` | `./` | chemins de recherche des fichiers et des `\include` (transmis à LilyPond ; `"dir1,dir2"` entre guillemets) |
+| `force-compilation` | `false` | force la recompilation (ancien nom : `nocache`) |
+| `ly-version` | | ligne `\version "…"` écrite dans le code généré |
+| `write-headers` | | écrit le préambule généré dans un `.ily` (partitions venant d'un fichier) |
+| `debug` | `false` | écrit le log LilyPond et garde les fichiers intermédiaires |
+| `showfailed` | `false` | avertit et continue si LilyPond échoue, au lieu d'arrêter |
+| `include_before_body`, `include_after_body`, `include_header`, `include_footer` | | fichiers LilyPond inclus autour du code |
+| `fix_badly_cropped_staffgroup_brackets` | `false` | contourne un bug LilyPond de crochet de portée |
 
-Les réglages globaux correspondants s'appellent `lilypond.staffsize`,
-`lilypond.inlinestaffsize`, `lilypond.linewidth`, `lilypond.indent`,
-`lilypond.inline`, `lilypond.fullpage`, `lilypond.insert`,
-`lilypond.systemspacing`, `lilypond.tmpdir`, `lilypond.program` et
-`lilypond.nocache`. On les change avec `\set[parameter=...,value=...]` ou
-`\lilypondsetup[...]`.
+### Options propres à sile-lilypond
 
-Comme avec `lyluatex`, `staffsize=0` (le défaut) reprend la taille de police
-du document au moment de l'appel, divisée par 0.6 : `lyluatex` calcule
-`lib.current_font_size()/39321.6`, soit la taille de police en points
-(65536 sp = 1 pt) divisée par 0.6. Dans un document en 12 pt, la portée est
-donc gravée en 20, comme avec `lyluatex`. Les fragments insérés en ligne
-(`inline=true`, défaut de
-`\lilypond{...}`) utilisent en plus `inlinestaffsize`, qui vaut par défaut
-`staffsize` / 1.5 : ils sont donc plus petits que les blocs, comme avec
-`lyluatex`. Une valeur explicite de `staffsize` ou `inlinestaffsize` est
-utilisée telle quelle.
+| Option | Défaut | Effet |
+| --- | --- | --- |
+| `converter` | `scoretk` | convertisseur des autres formats : `scoretk`, son chemin, ou `lilypond` |
+| `format` | `auto` | format d'entrée de `\musicfile` / des blocs `raw` texte (`abc`, `mei`, `musicxml`, `mxl`, `midi`, `mscz`, `mscx`, `ly`) |
+| `systemspacing` | `12pt` | espace vertical entre systèmes |
+| `inline` | `false` | raccourci : `insert=inline` |
+| `fullpage` | `false` | raccourci : `insert=fullpage` |
 
 ## Cache
 
