@@ -182,8 +182,29 @@ local function systemsPreamble ()
    }, "\n")
 end
 
+-- Staff display options: remove engravers or timing from the score.
+local function layoutBlock (opts)
+   local lines = {}
+   if SU.boolean(opts.noclef) then
+      lines[#lines + 1] = '\\context { \\Staff \\remove "Clef_engraver" }'
+   end
+   if SU.boolean(opts.notiming) then
+      lines[#lines + 1] = "\\context { \\Score timing = ##f }"
+   end
+   if SU.boolean(opts.notimesig) then
+      lines[#lines + 1] = '\\context { \\Staff \\remove "Time_signature_engraver" }'
+   end
+   if SU.boolean(opts.nostaffsymbol) then
+      lines[#lines + 1] = '\\context { \\Staff \\remove "Staff_symbol_engraver" }'
+   end
+   if #lines == 0 then return nil end
+   return "\\layout {\n  " .. table.concat(lines, "\n  ") .. "\n}"
+end
+
 local function lilypondSource (code, opts)
+   local layout = layoutBlock(opts)
    if opts.fullpage then
+      if layout then return layout .. "\n" .. code end
       return code
    end
    local paper = {
@@ -201,6 +222,7 @@ local function lilypondSource (code, opts)
       ("#(set-global-staff-size %s)"):format(opts.staffsize),
       "\\paper {\n" .. table.concat(paper, "\n") .. "\n}",
    }
+   if layout then pieces[#pieces + 1] = layout end
    -- A top-level \header before a \book applies to the implicit book that
    -- wraps it and may cause warnings; skip it when the user provides a book.
    if not code:find("\\book", 1, true) then
@@ -563,7 +585,7 @@ local function fittedWidth (src, maxWidth, maxHeight)
 end
 
 local function insertImages (files, opts)
-   if opts.insert == "inline" then
+   if opts.insert == "inline" or opts.insert == "bare-inline" then
       for i, src in ipairs(files) do
          local width = fittedWidth(src, opts.linewidth)
          SILE.call("img", { src = src, width = ("%.4fpt"):format(width) })
@@ -634,6 +656,12 @@ local OPTION_SPECS = {
    { name = "voffset", type = "measurement", default = 0 },
    { name = "fragment", type = "string", default = "", negations = { "nofragment" } },
    { name = "relative", type = "string", default = "", negations = { "norelative" } },
+   { name = "noclef", type = "boolean", default = false },
+   { name = "notimesig", type = "boolean", default = false },
+   { name = "nostaffsymbol", type = "boolean", default = false },
+   { name = "notiming", type = "boolean", default = false },
+   { name = "notime", type = "boolean", default = false },
+   { name = "nostaff", type = "boolean", default = false },
    { name = "tmpdir", type = "string", default = "tmp-ly" },
    { name = "program", type = "string", default = "lilypond" },
    { name = "converter", type = "string", default = "scoretk" },
@@ -708,6 +736,20 @@ local function resolveOptions (options, kind)
    opts.insert = insert
    opts.fullpage = (insert == "fullpage")
 
+   -- bare-inline is inline with no staff, as in lyluatex.
+   if insert == "bare-inline" then opts.nostaff = true end
+   -- Meta options: notime is notimesig + notiming; nostaff removes the
+   -- staff symbol, the time signature and the clef, but keeps timing.
+   if SU.boolean(opts.notime) then
+      opts.notimesig = true
+      opts.notiming = true
+   end
+   if SU.boolean(opts.nostaff) then
+      opts.nostaffsymbol = true
+      opts.notimesig = true
+      opts.noclef = true
+   end
+
    -- Like lyluatex: staffsize 0 means "use the current font size", and
    -- inline fragments default to a smaller staff (staffsize / 1.5).
    -- lyluatex computes lib.current_font_size()/39321.6, where
@@ -716,7 +758,7 @@ local function resolveOptions (options, kind)
    -- divided by 0.6 (12 pt -> 20), not the font size itself.
    local staffsize = SU.cast("measurement", opts.staffsize):tonumber()
    if staffsize == 0 then staffsize = currentFontSize() / 0.6 end
-   if insert == "inline" then
+   if insert == "inline" or insert == "bare-inline" then
       local inlinestaffsize = SU.cast("measurement", opts["inline-staffsize"]):tonumber()
       if inlinestaffsize == 0 then inlinestaffsize = staffsize / 1.5 end
       staffsize = inlinestaffsize
