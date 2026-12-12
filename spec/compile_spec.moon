@@ -182,6 +182,21 @@ describe "compilation : cache et journal", ->
     assert.is_false ok
     assert.is_truthy err\find("Could not create directory", 1, true)
 
+  it "signale un fichier LilyPond impossible à écrire", ->
+    external.handler = makePdf!
+    ok, err = withFailedOpen "/%x+%.ly$", ->
+      registeredCommands["lilypond"] { tmpdir: tmpDir }, { "c d" }
+    assert.is_false ok
+    assert.is_truthy err\find("Could not write LilyPond file", 1, true)
+
+  it "ignore un manifeste impossible à écrire", ->
+    external.handler = makePdf!
+    ok = withFailedOpen "%.files$", ->
+      registeredCommands["lilypond"] { tmpdir: tmpDir }, { "c d" }
+    assert.is_true ok
+    manifests = [name for name in *tmpNames() when name\match "%.files$"]
+    assert.same {}, manifests
+
 describe "fichiers musicaux et ABC", ->
   converterAndCompiler = ->
     external.handler = (cmd) ->
@@ -265,3 +280,10 @@ describe "\\lilypondfile", ->
     external.handler = makePdf!
     registeredCommands["lilypondfile"] { tmpdir: tmpDir, includepaths: tmpDir .. "/sub" }, { "score.ly" }
     assert.equal 1, #shellCommands
+
+  it "signale un fichier LilyPond illisible", ->
+    writeFile tmpDir .. "/score.ly", "c d"
+    ok, err = withFailedOpen "score%.ly$", ->
+      registeredCommands["lilypondfile"] { tmpdir: tmpDir }, { tmpDir .. "/score.ly" }
+    assert.is_false ok
+    assert.is_truthy err\find("Could not open LilyPond file", 1, true)

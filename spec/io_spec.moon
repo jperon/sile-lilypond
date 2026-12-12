@@ -167,3 +167,23 @@ describe "convertToLilypond", ->
     assert.is_truthy err\find("  format:  abc", 1, true)
     leftovers = [name for name in lfs.dir tmpDir when name ~= "." and name ~= ".."]
     assert.same {}, leftovers
+
+  it "signale un fichier source impossible à écrire", ->
+    versionOutputs["scoretk-w"] = "scoretk 1.0.0\n"
+    converted.success = true
+    converted.code = "music"
+    installConverter!
+    ok, err = withFailedOpen "%.abc$", ->
+      T.convertToLilypond "abc", "abc", { tmpdir: tmpDir, converter: "scoretk-w", insert: "systems" }
+    assert.is_false ok
+    assert.is_truthy err\find("Could not write music file", 1, true)
+
+  it "signale un fichier converti impossible à écrire", ->
+    versionOutputs["scoretk-x"] = "scoretk 1.0.0\n"
+    converted.success = true
+    converted.code = "music"
+    installConverter!
+    ok, err = withFailedOpen "conv%-%x+%.ly$", ->
+      T.convertToLilypond "abc", "abc", { tmpdir: tmpDir, converter: "scoretk-x", insert: "systems" }
+    assert.is_false ok
+    assert.is_truthy err\find("Could not write converted music", 1, true)

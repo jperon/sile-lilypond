@@ -118,6 +118,7 @@ settings =
 defaultFrame =
   getLineWidth: -> newMeasure("length", 400)
   getTargetLength: -> newMeasure("length", 600)
+  advanceWritingDirection: (self, width) -> advancedWidths[#advancedWidths + 1] = width
 
 types =
   measurement: (value) -> newMeasure("measurement", value)
@@ -127,6 +128,7 @@ types =
     penalty: (value) -> value
 
 typesetterCalls = {}
+advancedWidths = {}
 recordTypesetter = (name, value) ->
   typesetterCalls[#typesetterCalls + 1] = { name: name, value: value }
   return
@@ -241,11 +243,23 @@ removeTree = (path) ->
     os.remove path
   return
 
+-- Exécute fn en faisant échouer io.open sur les chemins qui matchent pattern.
+withFailedOpen = (pattern, fn) ->
+  realOpen = io.open
+  io.open = (path, mode) ->
+    if tostring(path)\match pattern
+      return nil, "échec injecté"
+    return realOpen path, mode
+  ok, err = pcall fn
+  io.open = realOpen
+  return ok, err
+
 reset = ->
   clear warnings
   clear calls
   clear shellCommands
   clear typesetterCalls
+  clear advancedWidths
   clear loadedPackages
   clear initializedWith
   for name in pairs resolvedFiles
@@ -284,8 +298,10 @@ _G.versionOutputs = versionOutputs
 _G.external = external
 _G.calls = calls
 _G.typesetterCalls = typesetterCalls
+_G.advancedWidths = advancedWidths
 _G.imageSize = imageSize
 _G.loadedPackages = loadedPackages
 _G.initializedWith = initializedWith
 _G.resolvedFiles = resolvedFiles
 _G.removeTree = removeTree
+_G.withFailedOpen = withFailedOpen

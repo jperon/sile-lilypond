@@ -110,6 +110,10 @@ describe "parseSelection", ->
   it "ignore les espaces", ->
     assert.same { 1, 2, 3 }, T.parseSelection " 1 , 2-3 ", 5
 
+  it "ignore les éléments vides", ->
+    assert.same { 1, 2 }, T.parseSelection "1, ,2", 5
+    assert.same {}, warnings
+
   it "accepte les doublons et l'ordre donné", ->
     assert.same { 3, 1, 2, 2 }, T.parseSelection "3, 1, 2, 2-2", 5
 

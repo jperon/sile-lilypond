@@ -154,6 +154,15 @@ describe "insertImages : systems", ->
     assert.same { "Deactivate indent for single-system score." }, warnings
     assert.equal 10, typesetterCalls[2].value.width\tonumber()
 
+  it "le kern avance l'écriture sans rien dessiner", ->
+    imageSize.width = 100
+    imageSize.height = 50
+    T.insertImages { "s-1.pdf" }, { insert: "systems", linewidth: 400, indent: 0, leftoffset: 5, systemspacing: "12pt" }
+    box = typesetterCalls[2].value
+    box.outputYourself box, SILE.typesetter, nil
+    assert.equal 1, #advancedWidths
+    assert.equal 5, advancedWidths[1]\tonumber()
+
 describe "selectFiles", ->
   files = { "a", "b", "c", "d", "e" }
   empty = { printonly: "", donotprint: "" }
