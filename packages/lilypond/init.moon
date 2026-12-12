@@ -785,3 +785,270 @@ render = (code, opts) ->
   if not files then return
   insertImages(selectFiles(files, opts), opts)
   return
+
+-- Canonical option names follow lyluatex (see docs/options.md). The names
+-- this package used before are kept as silent aliases, as are lyluatex's
+-- negated forms (nofragment, noindent, ...).
+OPTION_SPECS = {
+  { name: "insert", type: "string", default: "systems" }
+  { name: "staffsize", type: "measurement", default: 0 }
+  { name: "inline-staffsize", type: "measurement", default: 0, aliases: { "inlinestaffsize" } }
+  { name: "line-width", type: "length", default: 0, aliases: { "linewidth" } }
+  { name: "indent", type: "length", default: 0, negations: { "noindent" }, negatedValue: 0 }
+  { name: "autoindent", type: "boolean", default: true }
+  { name: "fullpagealign", type: "string", default: "crop" }
+  { name: "autoindent", type: "boolean", default: true }
+  { name: "ragged-right", type: "string", default: "default", negations: { "noragged-right" } }
+  { name: "system-count", type: "integer", default: 0 }
+  { name: "quote", type: "boolean", default: false }
+  { name: "gutter", type: "length", default: "0.4in", aliases: { "exampleindent" } }
+  { name: "leftgutter", type: "length", default: 0 }
+  { name: "rightgutter", type: "length", default: 0 }
+  { name: "hpadding", type: "measurement", default: "0.75ex" }
+  { name: "valign", type: "string", default: "center" }
+  { name: "voffset", type: "measurement", default: 0 }
+  { name: "fragment", type: "string", default: "", negations: { "nofragment" } }
+  { name: "relative", type: "string", default: "", negations: { "norelative" } }
+  { name: "noclef", type: "boolean", default: false }
+  { name: "notimesig", type: "boolean", default: false }
+  { name: "nostaffsymbol", type: "boolean", default: false }
+  { name: "notiming", type: "boolean", default: false }
+  { name: "notime", type: "boolean", default: false }
+  { name: "nostaff", type: "boolean", default: false }
+  { name: "pass-fonts", type: "boolean", default: false }
+  { name: "current-font", type: "string", default: "" }
+  { name: "current-font-as-main", type: "boolean", default: false }
+  { name: "rmfamily", type: "string", default: "" }
+  { name: "sffamily", type: "string", default: "" }
+  { name: "ttfamily", type: "string", default: "" }
+  { name: "verbatim", type: "boolean", default: false }
+  { name: "addversion", type: "boolean", default: false }
+  { name: "intertext", type: "string", default: "" }
+  { name: "printfilename", type: "boolean", default: false }
+  { name: "print-only", type: "string", default: "" }
+  { name: "do-not-print", type: "string", default: "" }
+  { name: "language", type: "string", default: "" }
+  { name: "ly-version", type: "string", default: "" }
+  { name: "includepaths", type: "string", default: "./" }
+  { name: "write-headers", type: "string", default: "" }
+  { name: "debug", type: "boolean", default: false }
+  { name: "showfailed", type: "boolean", default: false }
+  { name: "papersize", type: "string", default: "" }
+  { name: "paperwidth", type: "length", default: 0 }
+  { name: "paperheight", type: "length", default: 0 }
+  { name: "extra-top-margin", type: "length", default: 0 }
+  { name: "extra-bottom-margin", type: "length", default: 0 }
+  { name: "print-page-number", type: "boolean", default: false }
+  { name: "first-page-number", type: "string", default: "" }
+  { name: "print-first-page-number", type: "boolean", default: true }
+  { name: "fix_badly_cropped_staffgroup_brackets", type: "boolean", default: false,
+    negations: { "nofix_badly_cropped_staffgroup_brackets" } }
+  { name: "include_before_body", type: "string", default: "" }
+  { name: "include_after_body", type: "string", default: "" }
+  { name: "include_header", type: "string", default: "" }
+  { name: "include_footer", type: "string", default: "" }
+  { name: "tmpdir", type: "string", default: "tmp-ly" }
+  { name: "program", type: "string", default: "lilypond" }
+  { name: "converter", type: "string", default: "scoretk" }
+  { name: "systemspacing", type: "vglue", default: "12pt" }
+  { name: "inline", type: "boolean", default: false }
+  { name: "fullpage", type: "boolean", default: false }
+  { name: "force-compilation", type: "boolean", default: false, aliases: { "nocache" } }
+}
+
+SPECS = {}
+ALIASES = {}
+for _, spec in ipairs(OPTION_SPECS)
+  SPECS[spec.name] = spec
+  for _, alias in ipairs(spec.aliases or {})
+    ALIASES[alias] = { name: spec.name }
+  for _, negation in ipairs(spec.negations or {})
+    ALIASES[negation] = { name: spec.name, negate: true, value: spec.negatedValue or false }
+
+-- Whether an option value (boolean, string, SILE measurement...) means
+-- "on" for a negated alias.
+optionEnabled = (value) ->
+  if value == true then return true
+  if value == false or value == nil then return false
+  kind = SU.type(value)
+  if kind == "length" or kind == "measurement" or kind == "glue"
+    return value\tonumber() ~= 0
+  str = tostring(value)
+  return str == "true" or str == "yes" or str == "1" or str == ""
+
+-- Resolve an option name and value through the alias table. Returns nil
+-- when a negated alias is given as false (nothing to do).
+normalizeOption = (key, value) ->
+  target = ALIASES[key]
+  if not target then return key, value
+  if target.negate
+    if optionEnabled(value) then return target.name, target.value
+    return nil
+  return target.name, value
+
+resolveOptions = (options, kind) ->
+  kind = kind or "command"
+  setting = (name) ->
+    SILE.settings\get("lilypond." .. name)
+
+  opts = {}
+  for _, spec in ipairs(OPTION_SPECS)
+    opts[spec.name] = setting(spec.name)
+  for key, value in pairs(options or {})
+    if key ~= "format" and key ~= "type"
+      name, val = normalizeOption(key, value)
+      if name and val ~= nil
+        if SPECS[name] then opts[name] = val
+        else SU.warn("Unknown LilyPond option: " .. key)
+
+  insert = tostring(opts.insert)
+  if SU.boolean(opts.inline) then insert = "inline"
+  if SU.boolean(opts.fullpage) then insert = "fullpage"
+  if kind == "command" and options.insert == nil and options.inline == nil and options.fullpage == nil and insert == "systems"
+    insert = "inline"
+  opts.insert = insert
+  opts.fullpage = (insert == "fullpage")
+
+  -- bare-inline is inline with no staff, as in lyluatex.
+  if insert == "bare-inline" then opts.nostaff = true
+  -- Meta options: notime is notimesig + notiming; nostaff removes the
+  -- staff symbol, the time signature and the clef, but keeps timing.
+  if SU.boolean(opts.notime)
+    opts.notimesig = true
+    opts.notiming = true
+  if SU.boolean(opts.nostaff)
+    opts.nostaffsymbol = true
+    opts.notimesig = true
+    opts.noclef = true
+
+  -- Like lyluatex: staffsize 0 means "use the current font size", and
+  -- inline fragments default to a smaller staff (staffsize / 1.5).
+  -- lyluatex computes lib.current_font_size()/39321.6, where
+  -- current_font_size is in scaled points (65536 sp = 1 pt) and
+  -- 39321.6 = 65536 * 0.6: the staff size is the font size in points
+  -- divided by 0.6 (12 pt -> 20), not the font size itself.
+  staffsize = SU.cast("measurement", opts.staffsize)\tonumber()
+  if staffsize == 0 then staffsize = currentFontSize() / 0.6
+  if insert == "inline" or insert == "bare-inline"
+    inlinestaffsize = SU.cast("measurement", opts["inline-staffsize"])\tonumber()
+    if inlinestaffsize == 0 then inlinestaffsize = staffsize / 1.5
+    staffsize = inlinestaffsize
+  opts.staffsize = staffsize
+
+  linewidth = SU.cast("measurement", opts["line-width"])\tonumber()
+  if linewidth > 0
+    opts.linewidth = linewidth
+  else
+    frame = SILE.typesetter.frame
+    opts.linewidth = frame and frame\getLineWidth()\tonumber() or 400
+
+  opts.indent = SU.cast("measurement", opts.indent)\tonumber()
+
+  ragged = tostring(opts["ragged-right"])
+  if ragged == "" or ragged == "default"
+    opts.raggedright = nil
+  else
+    opts.raggedright = SU.boolean(ragged)
+
+  opts.systemcount = SU.cast("integer", opts["system-count"])
+
+  opts.hpadding = SU.cast("measurement", opts.hpadding)\tonumber()
+  opts.voffset = SU.cast("measurement", opts.voffset)\tonumber()
+  opts.valign = tostring(opts.valign)
+  opts.autoindent = SU.boolean(opts.autoindent)
+  fullpagealign = tostring(opts.fullpagealign)
+  if fullpagealign ~= "crop" and fullpagealign ~= ""
+    SU.warn("fullpagealign=" .. fullpagealign .. " is not implemented under SILE; using crop.")
+  opts.fullpagealign = "crop"
+
+  -- quote: shrink the line by the gutters and keep the score clear of the
+  -- left gutter, as lyluatex does with lilypond-book's quote option.
+  quote = SU.boolean(opts.quote)
+  left, right = 0, 0
+  if quote
+    left = SU.cast("measurement", opts.leftgutter)\tonumber()
+    if left == 0 then left = SU.cast("measurement", opts.gutter)\tonumber()
+    right = SU.cast("measurement", opts.rightgutter)\tonumber()
+    if right == 0 then right = SU.cast("measurement", opts.gutter)\tonumber()
+    opts.linewidth = opts.linewidth - left - right
+  opts.quote = quote
+  opts.leftoffset = left
+
+  opts.fragmentDefault = (kind == "command" or kind == "environment")
+  fragment = opts.fragment
+  if type(fragment) ~= "boolean"
+    str = tostring(fragment)
+    if str == "" or str == "default"
+      fragment = nil
+    else
+      fragment = SU.boolean(str)
+  opts.fragment = fragment
+
+  relative = opts.relative
+  if relative == true
+    relative = 1
+  elseif relative == false or relative == nil
+    relative = false
+  else
+    str = tostring(relative)
+    if str == "true"
+      relative = 1
+    elseif str == "" or str == "false"
+      relative = false
+    else
+      relative = tonumber(str) or 1
+  opts.relative = relative
+
+  -- Fonts: SILE has a single current family, so rm/sf/tt all default to it
+  -- unless given explicitly (lyluatex asks the TeX engine for each family).
+  current = tostring(opts["current-font"])
+  if current == "" then current = SILE.settings\get("font.family") or ""
+  rm = tostring(opts.rmfamily)
+  sf = tostring(opts.sffamily)
+  tt = tostring(opts.ttfamily)
+  if SU.boolean(opts["current-font-as-main"]) and rm == "" then rm = current
+  passfonts = SU.boolean(opts["pass-fonts"]) or rm ~= "" or sf ~= "" or tt ~= ""
+  if passfonts
+    if rm == "" then rm = current
+    if sf == "" then sf = rm
+    if tt == "" then tt = rm
+  opts.passfonts = passfonts
+  opts.fontrm, opts.fontsf, opts.fonttt = rm, sf, tt
+
+  opts.verbatim = SU.boolean(opts.verbatim)
+  opts.addversion = SU.boolean(opts.addversion)
+  opts.intertext = tostring(opts.intertext)
+  opts.printfilename = SU.boolean(opts.printfilename)
+  opts.includepaths = splitList(opts.includepaths)
+  opts.language = tostring(opts.language)
+  opts.lyversion = tostring(opts["ly-version"])
+  opts.writeheaders = tostring(opts["write-headers"])
+  opts.debug = SU.boolean(opts.debug)
+  opts.showfailed = SU.boolean(opts.showfailed)
+  opts.printonly = tostring(opts["print-only"])
+  opts.donotprint = tostring(opts["do-not-print"])
+  opts.papersize = tostring(opts.papersize)
+  opts.paperwidth = SU.cast("measurement", opts.paperwidth)\tonumber()
+  opts.paperheight = SU.cast("measurement", opts.paperheight)\tonumber()
+  opts.extratop = SU.cast("measurement", opts["extra-top-margin"])\tonumber()
+  opts.extrabottom = SU.cast("measurement", opts["extra-bottom-margin"])\tonumber()
+  opts.printpagenumber = SU.boolean(opts["print-page-number"])
+  opts.printfirstpagenumber = SU.boolean(opts["print-first-page-number"])
+  opts.firstpagenumber = tostring(opts["first-page-number"])
+  opts.fixbrackets = SU.boolean(opts["fix_badly_cropped_staffgroup_brackets"])
+  includeFile = (name) ->
+    value = tostring(opts[name])
+    if value == "" or value == "false" then return nil
+    return value
+  opts.includeHeader = includeFile("include_header")
+  opts.includeFooter = includeFile("include_footer")
+  opts.includeBefore = includeFile("include_before_body")
+  opts.includeAfter = includeFile("include_after_body")
+
+  opts.tmpdir = tostring(opts.tmpdir)
+  opts.program = tostring(opts.program)
+  opts.converter = tostring(opts.converter)
+  opts.systemspacing = SU.cast("vglue", opts.systemspacing)
+  opts.nocache = SU.boolean(opts["force-compilation"])
+
+  return opts
