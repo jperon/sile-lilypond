@@ -557,3 +557,99 @@ convertToLilypond = (source, format, opts) ->
   out\close()
   os.remove(srcfile)
   return code
+
+-- ---------------------------------------------------------------------------
+-- Compilation and cache
+-- ---------------------------------------------------------------------------
+
+readManifest = (path) ->
+  file = io.open(path, "r")
+  if not file then return nil
+  files = {}
+  for line in file\lines()
+    if line ~= ""
+      if not fileExists(line)
+        file\close()
+        return nil
+      files[#files + 1] = line
+  file\close()
+  if #files == 0 then return nil
+  return files
+
+writeManifest = (path, files) ->
+  file = io.open(path, "w")
+  if not file then return
+  for _, name in ipairs(files)
+    file\write(name, "\n")
+  file\close()
+  return
+
+collectOutputs = (prefix) ->
+  files = {}
+  i = 1
+  while fileExists(prefix .. "-" .. i .. ".pdf")
+    files[#files + 1] = prefix .. "-" .. i .. ".pdf"
+    i = i + 1
+  return files
+
+compile = (code, opts) ->
+  if code\match("^%s*$")
+    SU.error(table.concat({
+      "Empty LilyPond code.",
+      "Note: this SILE version does not pass braced content after a bare option;",
+      "write [inline=true] or [fullpage=true] instead of [inline] or [fullpage].",
+    }, "\n"))
+  ensureDir(opts.tmpdir)
+  source = lilypondSource(code, opts)
+  digest = hashString(source)
+  prefix = opts.tmpdir .. "/" .. digest
+  lyfile = prefix .. ".ly"
+  manifest = prefix .. ".files"
+
+  if not opts.nocache
+    cached = readManifest(manifest)
+    if cached then return cached
+
+  file = io.open(lyfile, "w")
+  if not file
+    SU.error("Could not write LilyPond file " .. lyfile)
+  file\write(source)
+  file\close()
+
+  cmdParts = {
+    shellquote(opts.program),
+    "-dbackend=eps",
+    "-dno-gs-load-fonts",
+    "-dinclude-eps-fonts",
+    "-dseparate-page-formats=pdf",
+  }
+  includeDirs = {}
+  if opts.includedir then includeDirs[#includeDirs + 1] = opts.includedir
+  for _, dir in ipairs(opts.includepaths or {})
+    includeDirs[#includeDirs + 1] = dir
+  for _, dir in ipairs(includeDirs)
+    cmdParts[#cmdParts + 1] = "-I " .. shellquote(dir)
+  cmdParts[#cmdParts + 1] = "-o " .. shellquote(prefix)
+  cmdParts[#cmdParts + 1] = shellquote(lyfile)
+  cmd = table.concat(cmdParts, " ")
+
+  ok, output = runCommand(cmd)
+  if opts.debug
+    log = io.open(prefix .. ".log", "w")
+    if log
+      log\write(output)
+      log\close()
+  files = collectOutputs(prefix)
+  if not ok or #files == 0
+    if opts.showfailed
+      SU.warn("LilyPond failed to compile the score.\n" .. output)
+      return nil
+    SU.error(table.concat({
+      "LilyPond compilation failed",
+      "  command: " .. cmd,
+      "  source:  " .. lyfile,
+      "  output:",
+      output,
+    }, "\n"))
+  writeManifest(manifest, files)
+  return files
