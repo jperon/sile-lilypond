@@ -126,14 +126,22 @@ types =
     vglue: (value) -> newMeasure("glue", value)
     penalty: (value) -> value
 
+typesetterCalls = {}
+recordTypesetter = (name, value) ->
+  typesetterCalls[#typesetterCalls + 1] = { name: name, value: value }
+  return
+
 typesetter =
   frame: defaultFrame
-  leaveHmode: ->
-  pushGlue: ->
-  pushVglue: ->
-  pushHbox: ->
-  pushVpenalty: ->
-  typeset: ->
+  leaveHmode: (self) -> recordTypesetter "leaveHmode"
+  pushGlue: (self, glue) -> recordTypesetter "pushGlue", glue
+  pushVglue: (self, glue) -> recordTypesetter "pushVglue", glue
+  pushHbox: (self, box) -> recordTypesetter "pushHbox", box
+  pushVpenalty: (self, penalty) -> recordTypesetter "pushVpenalty", penalty
+  typeset: (self, text) -> recordTypesetter "typeset", text
+
+imageSize = { width: nil, height: nil }
+defaultGetImageSize = (self, src, number) -> return imageSize.width, imageSize.height
 
 calls = {}
 
@@ -141,10 +149,14 @@ SILE =
   settings: settings
   types: types
   typesetter: typesetter
+  outputter: { getImageSize: defaultGetImageSize }
   scratch: {}
   Commands: {}
   call: (name, options, content) ->
     calls[#calls + 1] = { name: name, options: options, content: content }
+    -- Comme SILE, une commande exécute son contenu quand c'est une fonction
+    -- (c'est ce que fait \raise avec l'image).
+    content() if type(content) == "function"
     return
   resolveFile: (path) ->
     return path if lfs.attributes(path, "mode")
@@ -177,10 +189,15 @@ os.execute = (cmd) ->
 
 registeredCommands = {}
 rawHandlers = {}
+loadedPackages = {}
+initializedWith = {}
 
 base =
-  _init: ->
-  loadPackage: ->
+  _init: (self, options) ->
+    initializedWith[#initializedWith + 1] = options
+  loadPackage: (self, name) ->
+    loadedPackages[#loadedPackages + 1] = name
+    return
   registerCommand: (self, name, fn, description) ->
     registeredCommands[name] = fn
     return
@@ -193,7 +210,12 @@ package.loaded["packages.base"] = base
 _G.SILE = SILE
 _G.SU = SU
 
-pkg = require "packages.lilypond.init"
+-- Charger explicitement l'artefact Lua (init.lua) : le loader MoonScript de
+-- busted trouverait sinon init.moon avant le searcher Lua, et les tests ne
+-- vérifieraient pas le fichier commité.
+loadPackageLua = assert loadfile "packages/lilypond/init.lua"
+pkg = loadPackageLua()
+package.loaded["packages.lilypond.init"] = pkg
 pkg\declareSettings()
 
 -- Réinitialisation entre deux tests ------------------------------------------
@@ -207,15 +229,22 @@ reset = ->
   clear warnings
   clear calls
   clear shellCommands
+  clear typesetterCalls
+  clear loadedPackages
+  clear initializedWith
   for program in pairs versionOutputs
     versionOutputs[program] = nil
   for name in pairs settingsValues
     settingsValues[name] = nil
   settingsValues["font.size"] = 12
   settingsValues["font.family"] = "TestFont"
+  settingsValues["document.baselineskip"] = { height: newMeasure("length", 12) }
   for name, declaration in pairs settingsDeclarations
     settingsValues[name] = declaration.default
   typesetter.frame = defaultFrame
+  imageSize.width = nil
+  imageSize.height = nil
+  SILE.outputter.getImageSize = defaultGetImageSize
   SILE.scratch = {}
   SILE.Commands = {}
   external.handler = nil
@@ -236,3 +265,7 @@ _G.shellCommands = shellCommands
 _G.versionOutputs = versionOutputs
 _G.external = external
 _G.calls = calls
+_G.typesetterCalls = typesetterCalls
+_G.imageSize = imageSize
+_G.loadedPackages = loadedPackages
+_G.initializedWith = initializedWith
