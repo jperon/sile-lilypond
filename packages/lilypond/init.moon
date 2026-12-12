@@ -1307,6 +1307,19 @@ package._internals = {
   prepareCode: prepareCode
   layoutBlock: layoutBlock
   fontsBlock: fontsBlock
+  fileExists: fileExists
+  locateFile: locateFile
+  runCommand: runCommand
+  lilypondVersion: lilypondVersion
+  converterVersion: converterVersion
+  readFile: readFile
+  imageDimensions: imageDimensions
+  fittedWidth: fittedWidth
+  insertImages: insertImages
+  selectFiles: selectFiles
+  printBefore: printBefore
+  writeHeaders: writeHeaders
+  convertToLilypond: convertToLilypond
 }
 
 return package

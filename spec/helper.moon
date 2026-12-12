@@ -144,6 +144,7 @@ imageSize = { width: nil, height: nil }
 defaultGetImageSize = (self, src, number) -> return imageSize.width, imageSize.height
 
 calls = {}
+resolvedFiles = {}
 
 SILE =
   settings: settings
@@ -159,6 +160,7 @@ SILE =
     content() if type(content) == "function"
     return
   resolveFile: (path) ->
+    return resolvedFiles[path] if resolvedFiles[path]
     return path if lfs.attributes(path, "mode")
     return nil
 
@@ -225,6 +227,18 @@ clear = (list) ->
     list[i] = nil
   return
 
+-- Supprime récursivement un chemin (fichier ou répertoire).
+removeTree = (path) ->
+  mode = lfs.attributes path, "mode"
+  if mode == "directory"
+    for name in lfs.dir path
+      unless name == "." or name == ".."
+        removeTree path .. "/" .. name
+    lfs.rmdir path
+  elseif mode then
+    os.remove path
+  return
+
 reset = ->
   clear warnings
   clear calls
@@ -232,6 +246,8 @@ reset = ->
   clear typesetterCalls
   clear loadedPackages
   clear initializedWith
+  for name in pairs resolvedFiles
+    resolvedFiles[name] = nil
   for program in pairs versionOutputs
     versionOutputs[program] = nil
   for name in pairs settingsValues
@@ -269,3 +285,5 @@ _G.typesetterCalls = typesetterCalls
 _G.imageSize = imageSize
 _G.loadedPackages = loadedPackages
 _G.initializedWith = initializedWith
+_G.resolvedFiles = resolvedFiles
+_G.removeTree = removeTree
