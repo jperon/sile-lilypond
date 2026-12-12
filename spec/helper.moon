@@ -154,6 +154,9 @@ SILE =
 
 shellCommands = {}
 versionOutputs = {}
+-- Comportement des commandes non-version, réglé par les specs qui testent
+-- compile (aucun processus n'est réellement lancé).
+external = { handler: nil }
 
 os.execute = (cmd) ->
   shellCommands[#shellCommands + 1] = cmd
@@ -166,6 +169,8 @@ os.execute = (cmd) ->
         file\write(versionOutputs[program])
         file\close()
     return true
+  if external.handler
+    return external.handler(cmd)
   error("Commande externe inattendue dans un test unitaire : " .. cmd)
 
 -- Paquet --------------------------------------------------------------------
@@ -213,6 +218,7 @@ reset = ->
   typesetter.frame = defaultFrame
   SILE.scratch = {}
   SILE.Commands = {}
+  external.handler = nil
   return
 
 reset!
@@ -228,4 +234,5 @@ _G.registeredCommands = registeredCommands
 _G.rawHandlers = rawHandlers
 _G.shellCommands = shellCommands
 _G.versionOutputs = versionOutputs
+_G.external = external
 _G.calls = calls
