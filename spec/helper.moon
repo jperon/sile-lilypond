@@ -194,18 +194,20 @@ rawHandlers = {}
 loadedPackages = {}
 initializedWith = {}
 
-base =
-  _init: (self, options) ->
-    initializedWith[#initializedWith + 1] = options
-  loadPackage: (self, name) ->
-    loadedPackages[#loadedPackages + 1] = name
-    return
-  registerCommand: (self, name, fn, description) ->
-    registeredCommands[name] = fn
-    return
-  registerRawHandler: (self, name, fn) ->
-    rawHandlers[name] = fn
-    return
+-- Classe (et non simple table) : pl.class(base) dans init.lua doit créer une
+-- sous-classe, pas muter `base` (sinon package._init se réappellerait).
+base = pl.class()
+base._init = (self, options) ->
+  initializedWith[#initializedWith + 1] = options
+base.loadPackage = (self, name) ->
+  loadedPackages[#loadedPackages + 1] = name
+  return
+base.registerCommand = (self, name, fn, description) ->
+  registeredCommands[name] = fn
+  return
+base.registerRawHandler = (self, name, fn) ->
+  rawHandlers[name] = fn
+  return
 
 package.loaded["packages.base"] = base
 
