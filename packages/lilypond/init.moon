@@ -653,3 +653,135 @@ compile = (code, opts) ->
     }, "\n"))
   writeManifest(manifest, files)
   return files
+
+-- ---------------------------------------------------------------------------
+-- Insertion
+-- ---------------------------------------------------------------------------
+
+imageDimensions = (src) ->
+  ok, width, height = pcall(->
+    SILE.outputter\getImageSize(src, 1)
+  )
+  if not ok or not width then return nil
+  return width, height
+
+fittedWidth = (src, maxWidth, maxHeight) ->
+  width, height = imageDimensions(src)
+  if not width then return maxWidth
+  scale = 1
+  if maxWidth and width > maxWidth
+    scale = math.min(scale, maxWidth / width)
+  if maxHeight and height > maxHeight
+    scale = math.min(scale, maxHeight / height)
+  return width * scale
+
+insertImages = (files, opts) ->
+  if opts.insert == "inline" or opts.insert == "bare-inline"
+    -- As in lyluatex, inline insertion only includes the first system.
+    if #files > 1
+      SU.warn("Score with more than one system included inline. This will probably cause bad output.")
+    src = files[1]
+    if not src then return
+    width = fittedWidth(src, opts.linewidth)
+    _, height = imageDimensions(src)
+    offset = 0
+    if height
+      -- lyluatex's latex_includeinline: bottom = baseline, top = 1em
+      -- above the baseline, center = 1/2em above it, plus voffset.
+      em = currentFontSize()
+      local base
+      if opts.valign == "bottom"
+        base = 0
+      elseif opts.valign == "top"
+        base = em - height
+      else
+        base = (em - height) / 2
+      offset = base + opts.voffset
+    pad = opts.hpadding
+    if pad > 0 then SILE.typesetter\pushGlue(SILE.types.length(pad))
+    placeImage = ->
+      SILE.call("img", { src: src, width: ("%.4fpt")\format(width) })
+      return
+    if offset ~= 0
+      SILE.call("raise", { height: ("%.4fpt")\format(offset) }, placeImage)
+    else
+      placeImage()
+    if pad > 0 then SILE.typesetter\pushGlue(SILE.types.length(pad))
+  elseif opts.insert == "fullpage"
+    frame = SILE.typesetter.frame
+    available = frame and frame\getTargetLength()\tonumber() or nil
+    leading = SILE.settings\get("document.baselineskip")
+    if available and leading
+      available = available - leading.height\tonumber()
+    for _, src in ipairs(files)
+      width = fittedWidth(src, opts.linewidth, available)
+      SILE.typesetter\leaveHmode()
+      if SILE.Commands["eject"] then SILE.call("eject")
+      SILE.call("img", { src: src, width: ("%.4fpt")\format(width) })
+      SILE.typesetter\leaveHmode()
+      if SILE.Commands["eject"]
+        SILE.call("eject")
+      else
+        SILE.typesetter\pushVpenalty(SILE.types.node.penalty(-10000))
+  else
+    SILE.typesetter\leaveHmode()
+    offset = opts.leftoffset or 0
+    if #files == 1 and opts.indent > 0 and files[1]\match("%-1%.pdf$")
+      offset = offset - opts.indent
+      SU.warn("Deactivate indent for single-system score.")
+    for i, src in ipairs(files)
+      width = fittedWidth(src, opts.linewidth)
+      if offset ~= 0 then pushKern(offset)
+      SILE.call("img", { src: src, width: ("%.4fpt")\format(width) })
+      SILE.typesetter\leaveHmode()
+      if i < #files
+        SILE.typesetter\pushVglue(opts.systemspacing)
+  return
+
+-- lyluatex's print-only / do-not-print: a comma-separated list of numbers and
+-- ranges (M-N, N-M, N-) applied to systems, or pages with insert=fullpage.
+parseSelection = (spec, count) ->
+  list = {}
+  addItem = (item) ->
+    item = item\gsub("%s", "")
+    if item == "" then return
+    first, to = item\match("^(%d+)%-(%d*)$")
+    if first
+      first = tonumber(first)
+      to = to == "" and count or tonumber(to)
+      step = first <= to and 1 or -1
+      for i = first, to, step
+        list[#list + 1] = i
+    else
+      n = tonumber(item)
+      if n then list[#list + 1] = n
+      else SU.warn("Invalid system/page selection: " .. item)
+  for item in tostring(spec)\gmatch("[^,]+")
+    addItem(item)
+  return list
+
+selectFiles = (files, opts) ->
+  count = #files
+  keep = {}
+  if opts.printonly ~= ""
+    for _, n in ipairs(parseSelection(opts.printonly, count))
+      keep[n] = true
+  else
+    for i = 1, count
+      keep[i] = true
+  if opts.donotprint ~= ""
+    for _, n in ipairs(parseSelection(opts.donotprint, count))
+      keep[n] = nil
+  for n in pairs(keep)
+    if n < 1 or n > count
+      SU.warn(("Requested system/page %d but the score has %d.")\format(n, count))
+  selected = {}
+  for i = 1, count
+    if keep[i] then selected[#selected + 1] = files[i]
+  return selected
+
+render = (code, opts) ->
+  files = compile(code, opts)
+  if not files then return
+  insertImages(selectFiles(files, opts), opts)
+  return
