@@ -139,3 +139,218 @@ locateFile = (path, includepaths) ->
     candidate = dir\gsub("/$", "") .. "/" .. path
     if fileExists(candidate) then return candidate
   return SILE.resolveFile(path)
+
+-- Serialize a SILE content AST back to something that looks like the
+-- original LilyPond source. SILE parses the content of \lilypond{...} and
+-- \begin{lilypond} as SIL, so commands, braced groups and text have to be
+-- put back together. For fully literal code, use \lilypondfile or
+-- \begin[type=lilypond]{raw}.
+astToSource = (content) ->
+  out = {}
+  walk = nil
+  walkChildren = (node) ->
+    for i = 1, #node
+      walk(node[i])
+  walk = (node) ->
+    if type(node) == "string"
+      out[#out + 1] = node
+    elseif type(node) == "table"
+      if node.command
+        if node.command == "raw"
+          -- Raw passthrough block: its content is already literal.
+          out[#out + 1] = node[1] or ""
+        else
+          out[#out + 1] = "\\" .. node.command
+          if node.options
+            keys = {}
+            for k in pairs(node.options)
+              keys[#keys + 1] = k
+            table.sort(keys)
+            opts = {}
+            for _, k in ipairs(keys)
+              v = node.options[k]
+              if v == true
+                opts[#opts + 1] = k
+              else
+                opts[#opts + 1] = k .. "=" .. tostring(v)
+            if #opts > 0
+              out[#out + 1] = "[" .. table.concat(opts, ",") .. "]"
+          walkChildren(node)
+      else
+        -- A braced group. SILE usually flattens these, but another
+        -- inputter may hand us an explicit group: preserve it.
+        out[#out + 1] = "{"
+        walkChildren(node)
+        out[#out + 1] = "}"
+    return
+  -- The top-level content table carries the command name as metadata;
+  -- only walk its children.
+  walkChildren(content)
+  return table.concat(out)
+
+-- ---------------------------------------------------------------------------
+-- LilyPond source preparation
+-- ---------------------------------------------------------------------------
+
+-- This reproduces what lilypond-book does: each system is written to its
+-- own output file, so that SILE can flow them independently.
+systemsPreamble = ->
+  table.concat({
+    "#(define default-toplevel-book-handler print-book-with-defaults-as-systems)",
+    "#(define toplevel-book-handler",
+    "  (lambda ( . rest)",
+    "    (set! output-empty-score-list #f)",
+    "    (apply print-book-with-defaults rest)))",
+    "#(define toplevel-music-handler (lambda ( . rest) (apply collect-music-for-book rest)))",
+    "#(define toplevel-score-handler (lambda ( . rest) (apply collect-scores-for-book rest)))",
+    "#(define toplevel-text-handler (lambda ( . rest) (apply collect-scores-for-book rest)))",
+    "#(set! output-empty-score-list #t)",
+    "#(ly:set-option 'no-point-and-click)",
+    "#(define inside-lilypond-book #t)",
+    "#(define version-seen #t)",
+    "#(ly:set-option 'use-paper-size-for-page #f)",
+  }, "\n")
+
+-- Staff display options: remove engravers or timing from the score.
+layoutBlock = (opts) ->
+  lines = {}
+  if SU.boolean(opts.noclef)
+    lines[#lines + 1] = '\\context { \\Staff \\remove "Clef_engraver" }'
+  if SU.boolean(opts.notiming)
+    lines[#lines + 1] = "\\context { \\Score timing = ##f }"
+  if SU.boolean(opts.notimesig)
+    lines[#lines + 1] = '\\context { \\Staff \\remove "Time_signature_engraver" }'
+  if SU.boolean(opts.nostaffsymbol)
+    lines[#lines + 1] = '\\context { \\Staff \\remove "Staff_symbol_engraver" }'
+  if opts.fixbrackets
+    lines[#lines + 1] = table.concat({
+      "\\context {",
+      "  \\Score",
+      "  \\override SystemStartBracket.after-line-breaking =",
+      "  #(lambda (grob)",
+      "    (let ((Y-off (ly:grob-property grob 'Y-extent)))",
+      "      (ly:grob-set-property! grob 'Y-extent",
+      "        (cons (- (car Y-off) 1.7) (+ (cdr Y-off) 1.7)))))",
+      "}",
+    }, "\n  ")
+  if #lines == 0 then return nil
+  return "\\layout {\n  " .. table.concat(lines, "\n  ") .. "\n}"
+
+-- Fonts of the document passed to LilyPond (text, lyrics, titles...).
+fontsBlock = (opts) ->
+  if not opts.passfonts then return nil
+  rm, sf, tt = opts.fontrm, opts.fontsf, opts.fonttt
+  version = lilypondVersion(opts.program)
+  if versionAtLeast(version, 2, 25, 6)
+    return table.concat({
+      ('property-defaults.fonts.serif = "%s"')\format(rm),
+      ('property-defaults.fonts.sans = "%s"')\format(sf),
+      ('property-defaults.fonts.typewriter = "%s"')\format(tt),
+    }, "\n")
+  elseif versionAtLeast(version, 2, 25, 5)
+    return table.concat({
+      ('fonts.serif = "%s"')\format(rm),
+      ('fonts.sans = "%s"')\format(sf),
+      ('fonts.typewriter = "%s"')\format(tt),
+    }, "\n")
+  elseif versionAtLeast(version, 2, 25, 4)
+    return table.concat({
+      ('fonts.roman = "%s"')\format(rm),
+      ('fonts.sans = "%s"')\format(sf),
+      ('fonts.typewriter = "%s"')\format(tt),
+    }, "\n")
+  return ('#(define fonts (make-pango-font-tree "%s" "%s" "%s" (/ staff-height pt 20)))')\format(rm, sf, tt)
+
+-- Current page number for LilyPond's first-page-number, when SILE has a
+-- folio counter.
+currentPageNumber = ->
+  counters = SILE.scratch and SILE.scratch.counters
+  folio = counters and counters.folio
+  folio and folio.value or 1
+
+-- Everything written before the user's code (preamble, paper, layout).
+sourcePrefix = (opts, code) ->
+  pieces = {}
+  if opts.lyversion ~= ""
+    pieces[#pieces + 1] = ('\\version "%s"')\format(opts.lyversion)
+  if opts.language ~= ""
+    pieces[#pieces + 1] = ('\\language "%s"')\format(opts.language)
+  if opts.includeHeader
+    pieces[#pieces + 1] = ('\\include "%s"')\format(opts.includeHeader)
+  layout = layoutBlock(opts)
+  fonts = fontsBlock(opts)
+  pieces[#pieces + 1] = ("#(set-global-staff-size %s)")\format(opts.staffsize)
+  if opts.fullpage
+    paper = {}
+    frame = SILE.typesetter.frame
+    frameWidth = frame and frame\getLineWidth()\tonumber() or 400
+    frameHeight = frame and frame\getTargetLength()\tonumber() or 600
+    if opts.papersize ~= ""
+      paper[#paper + 1] = ('#(set-paper-size "%s")')\format(opts.papersize)
+    else
+      pw = opts.paperwidth > 0 and opts.paperwidth or frameWidth
+      ph = opts.paperheight > 0 and opts.paperheight or frameHeight
+      paper[#paper + 1] = ("paper-width = %.4f\\pt")\format(pw)
+      paper[#paper + 1] = ("paper-height = %.4f\\pt")\format(ph)
+    paper[#paper + 1] = ("top-margin = %.4f\\pt")\format(opts.extratop)
+    paper[#paper + 1] = ("bottom-margin = %.4f\\pt")\format(opts.extrabottom)
+    paper[#paper + 1] = "print-page-number = ##" .. (opts.printpagenumber and "t" or "f")
+    paper[#paper + 1] = "print-first-page-number = ##" .. (opts.printfirstpagenumber and "t" or "f")
+    paper[#paper + 1] = "first-page-number = " .. (opts.firstpagenumber ~= "" and opts.firstpagenumber or tostring(currentPageNumber()))
+    if opts.systemcount > 0
+      paper[#paper + 1] = "system-count = " .. opts.systemcount
+    if fonts then paper[#paper + 1] = fonts
+    pieces[#pieces + 1] = "\\paper {\n  " .. table.concat(paper, "\n  ") .. "\n}"
+  else
+    pieces[#pieces + 1] = systemsPreamble()
+    paper = {
+      ("line-width = %.4f\\pt")\format(opts.linewidth),
+      ("indent = %.4f\\pt")\format(opts.indent),
+    }
+    if opts.raggedright ~= nil
+      paper[#paper + 1] = "ragged-right = ##" .. (opts.raggedright and "t" or "f")
+    if opts.systemcount > 0
+      paper[#paper + 1] = "system-count = " .. opts.systemcount
+    if fonts then paper[#paper + 1] = fonts
+    pieces[#pieces + 1] = "\\paper {\n  " .. table.concat(paper, "\n  ") .. "\n}"
+  if layout then pieces[#pieces + 1] = layout
+  -- A top-level \header before a \book applies to the implicit book that
+  -- wraps it and may cause warnings; skip it when the user provides a book.
+  if not opts.fullpage and not code\find("\\book", 1, true)
+    pieces[#pieces + 1] = "\\header { tagline = ##f }"
+  return table.concat(pieces, "\n") .. "\n"
+
+lilypondSource = (code, opts) ->
+  parts = { sourcePrefix(opts, code) }
+  if opts.includeBefore
+    parts[#parts + 1] = ('\\include "%s"')\format(opts.includeBefore)
+  parts[#parts + 1] = code
+  if opts.includeAfter
+    parts[#parts + 1] = ('\\include "%s"')\format(opts.includeAfter)
+  if opts.includeFooter
+    parts[#parts + 1] = ('\\include "%s"')\format(opts.includeFooter)
+  return table.concat(parts, "\n") .. "\n"
+
+-- lyluatex's write-headers: export the generated preamble to a .ily file so
+-- the score can be previewed in the layout of the document.
+writeHeaders = (opts, inputFile) ->
+  if opts.writeheaders == "" then return
+  if not inputFile
+    SU.warn("Ignoring 'write-headers' for non-file score.")
+    return
+  dest = opts.writeheaders
+  path = nil
+  if dest\match("%.[%w]+$")
+    path = dest
+  else
+    local base
+    base = inputFile\match("([^/]+)%.[^.]*$") or inputFile\match("([^/]+)$")
+    path = dest\gsub("/$", "") .. "/" .. base .. "-lyluatex-headers.ily"
+  ensureDir(path\match("^(.*)/[^/]+$") or ".")
+  file = io.open(path, "w")
+  if not file
+    SU.warn("Could not write headers to " .. path)
+    return
+  file\write(sourcePrefix(opts, ""))
+  file\close()
+  return
