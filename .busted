@@ -1,0 +1,8 @@
+return {
+  default = {
+    lpath = "spec/?.lua;./?.lua;./?/init.lua",
+    helper = "spec/helper.moon",
+    pattern = "_spec",
+    loaders = "lua,moonscript",
+  },
+}
