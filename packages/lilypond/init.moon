@@ -354,3 +354,206 @@ writeHeaders = (opts, inputFile) ->
   file\write(sourcePrefix(opts, ""))
   file\close()
   return
+
+-- ---------------------------------------------------------------------------
+-- Other music formats (converted to LilyPond)
+-- ---------------------------------------------------------------------------
+
+-- Formats understood by \musicfile: the key is the name used in format=,
+-- the value gives the file extension of the temporary input file and, when
+-- LilyPond itself can convert the format, the LilyPond converter program.
+MUSIC_FORMATS = {
+  abc: { ext: "abc", lilypond: "abc2ly" }
+  mei: { ext: "mei" }
+  midi: { ext: "midi", lilypond: "midi2ly" }
+  mscx: { ext: "mscx" }
+  mscz: { ext: "mscz" }
+  musicxml: { ext: "musicxml", lilypond: "musicxml2ly" }
+  mxl: { ext: "mxl" }
+  ly: { ext: "ly" }
+}
+
+EXTENSION_FORMATS = {
+  abc: "abc"
+  mei: "mei"
+  mid: "midi"
+  midi: "midi"
+  mscx: "mscx"
+  mscz: "mscz"
+  musicxml: "musicxml"
+  xml: "musicxml"
+  mxl: "mxl"
+  ly: "ly"
+}
+
+formatFromPath = (path) ->
+  ext = path\match("%.([^./]+)$")
+  ext and EXTENSION_FORMATS[ext\lower()] or nil
+
+readFile = (path) ->
+  resolved = SILE.resolveFile(path) or path
+  file = io.open(resolved, "r")
+  if not file
+    SU.error("Could not open music file: " .. path)
+  content = file\read("*a")
+  file\close()
+  return content, resolved
+
+-- Version of a converter program, used in the conversion cache key: a new
+-- scoretk build must not reuse the .ly files produced by the previous one.
+converterVersions = {}
+converterVersion = (program) ->
+  if converterVersions[program] ~= nil
+    return converterVersions[program]
+  ok, output = runCommand(shellquote(program) .. " --version")
+  version = ok and output\match("(%d+%.%d+%.%d+)") or "unknown"
+  converterVersions[program] = version
+  return version
+
+-- Comment out a balanced block starting at `start` (position of the opening
+-- text, whose first `{` is at `openpos`). Keeps line numbers by prefixing
+-- every line with a LilyPond comment.
+commentOutBlock = (code, startpos, openpos) ->
+  depth = 0
+  i = openpos
+  while i <= #code
+    char = code\sub(i, i)
+    if char == "{"
+      depth = depth + 1
+    elseif char == "}"
+      depth = depth - 1
+      if depth == 0
+        block = code\sub(startpos, i)
+        return "% " .. block\gsub("\n", "\n%% "), i + 1
+    i = i + 1
+  return nil, nil
+
+-- Bump when the neutralization below changes, so that cached converted
+-- files from a previous version are not reused.
+NEUTRALIZE_VERSION = 2
+
+-- Comment out every balanced block matching `pattern` (a Lua pattern whose
+-- match ends with the opening `{`).
+commentOutBlocks = (code, pattern) ->
+  out = {}
+  pos = 1
+  while true
+    s, e = code\find(pattern, pos)
+    if not s
+      out[#out + 1] = code\sub(pos)
+      break
+    out[#out + 1] = code\sub(pos, s - 1)
+    block, nextpos = commentOutBlock(code, s, e)
+    if not block
+      out[#out + 1] = code\sub(s)
+      break
+    out[#out + 1] = block
+    pos = nextpos
+  return table.concat(out)
+
+-- Remove `key = "name"` when keep(name) is false.
+filterNameAssignment = (code, key, keep) ->
+  pattern = key .. "%s*=%s*\"([^\"]*)\""
+  return code\gsub(pattern, (name) ->
+    if keep(name) then return nil
+    return ""
+  )
+
+-- scoretk (and musicxml2ly) write their own \paper block and staff size,
+-- which would override the frame width and staff size set by this package.
+-- They also invent instrument names and, for inline fragments, a title and
+-- a time signature. Neutralize all of that in the converted code, without
+-- touching the converters.
+neutralizeConvertedCode = (code, opts, source) ->
+  inline = opts.insert == "inline"
+  code = commentOutBlocks(code, "\\paper%s*{")
+  -- #(set-global-staff-size ...) would override our staff size too.
+  code = code\gsub("#%(set%-global%-staff%-size%s+[%d%.]+%)", "")
+  if inline
+    -- An inline fragment is not a complete score: no title, no meter.
+    code = commentOutBlocks(code, "\\header%s*{")
+    code = code\gsub("\\time%s+%d+/%d+", "")
+  -- Keep an instrument name only when it really appears in the source
+  -- (e.g. a MusicXML part-name); scoretk's defaults ("Voix 1", "Staff 1")
+  -- do not. Inline fragments never show instrument names.
+  keep = (name) ->
+    not inline and name ~= "" and source\find(name, 1, true) ~= nil
+  code = filterNameAssignment(code, "instrumentName", keep)
+  code = filterNameAssignment(code, "shortInstrumentName", keep)
+  return code
+
+-- Convert `source` in `format` to LilyPond, using the converted file cache:
+-- the key covers the source, the format, the converter and its version.
+convertToLilypond = (source, format, opts) ->
+  if format == "ly"
+    return source
+  info = MUSIC_FORMATS[format]
+  if not info
+    SU.error("Unknown music format: " .. tostring(format))
+  converter = opts.converter
+  local program, tool
+  if converter == "lilypond"
+    tool = info.lilypond
+    if not tool
+      SU.error("LilyPond has no converter for format " .. format .. " (only abc, musicxml and midi)")
+    program = tool
+  else
+    program = converter
+  version = converterVersion(program)
+  mode = opts.insert == "inline" and "inline" or "block"
+  digest = hashString(table.concat({
+    "music-format", format, converter, version, mode,
+    tostring(NEUTRALIZE_VERSION), "\0", source,
+  }, "\0"))
+  lyfile = opts.tmpdir .. "/conv-" .. digest .. ".ly"
+
+  if fileExists(lyfile) and not opts.nocache
+    file = io.open(lyfile, "r")
+    if file
+      code = file\read("*a")
+      file\close()
+      return code
+
+  ensureDir(opts.tmpdir)
+  srcfile = opts.tmpdir .. "/conv-" .. digest .. "." .. info.ext
+  src = io.open(srcfile, "wb")
+  if not src
+    SU.error("Could not write music file " .. srcfile)
+  src\write(source)
+  src\close()
+
+  rawfile = opts.tmpdir .. "/conv-" .. digest .. ".raw.ly"
+  local cmd
+  if converter == "lilypond"
+    cmd = table.concat({
+      shellquote(program), "-o", shellquote(rawfile), shellquote(srcfile),
+    }, " ")
+  else
+    cmd = table.concat({
+      shellquote(program), shellquote(srcfile),
+      "--from", format, "--to", "ly",
+      "-o", shellquote(rawfile),
+    }, " ")
+  ok, output = runCommand(cmd)
+  if not ok or not fileExists(rawfile)
+    os.remove(rawfile)
+    os.remove(srcfile)
+    SU.error(table.concat({
+      "Music conversion failed",
+      "  command: " .. cmd,
+      "  format:  " .. format,
+      "  output:",
+      output,
+    }, "\n"))
+  raw = io.open(rawfile, "r")
+  code = raw and raw\read("*a") or ""
+  if raw then raw\close()
+  os.remove(rawfile)
+  code = neutralizeConvertedCode(code, opts, source)
+  out = io.open(lyfile, "w")
+  if not out
+    SU.error("Could not write converted music " .. lyfile)
+  out\write(code)
+  out\close()
+  os.remove(srcfile)
+  return code
