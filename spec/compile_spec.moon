@@ -12,11 +12,7 @@ before_each ->
   lfs.mkdir tmpDir
 
 after_each ->
-  if lfs.attributes(tmpDir, "mode") == "directory"
-    for name in lfs.dir tmpDir
-      unless name == "." or name == ".."
-        os.remove tmpDir .. "/" .. name
-    lfs.rmdir tmpDir
+  removeTree tmpDir
   lfs.rmdir "tmp"
   return
 
