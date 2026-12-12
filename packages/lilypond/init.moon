@@ -756,6 +756,7 @@ parseSelection = (spec, count) ->
       n = tonumber(item)
       if n then list[#list + 1] = n
       else SU.warn("Invalid system/page selection: " .. item)
+    return
   for item in tostring(spec)\gmatch("[^,]+")
     addItem(item)
   return list
@@ -1236,3 +1237,76 @@ package.registerCommands = =>
     return
   ), "Alias of \\lilypondsetup")
   return
+
+-- Formats accepted by the raw `music` handler: text formats only. MXL is a
+-- zip archive, MSCZ is compressed and MIDI is binary, so those can only be
+-- read from a file, with \musicfile.
+RAW_MUSIC_FORMATS = {
+  abc: true
+  ly: true
+  mei: true
+  mscx: true
+  musicxml: true
+}
+
+rawMusicFormat = (options) ->
+  format = options.format
+  if type(format) ~= "string" or format == "" or format == "auto"
+    SU.error(table.concat({
+      "The raw music handler needs a format.",
+      "Write \\begin[type=music, format=abc]{raw} ... \\end{raw},",
+      "with format one of: abc, mei, musicxml, mscx, ly.",
+      "Binary formats (mxl, mscz, midi) can only be read from a file, with \\musicfile.",
+    }, "\n"))
+  format = format\lower()
+  if MUSIC_FORMATS[format] and not RAW_MUSIC_FORMATS[format]
+    SU.error("Music format " .. format .. " cannot be used in a raw block: " .. "it is binary. Use \\musicfile{...} instead; " .. "raw blocks accept abc, mei, musicxml, mscx and ly.")
+  if not RAW_MUSIC_FORMATS[format]
+    SU.error("Unknown music format for a raw block: " .. format .. " (accepted: abc, mei, musicxml, mscx, ly)")
+  return format
+
+package.registerRawHandlers = =>
+  self\registerRawHandler("lilypond", ((options, content) ->
+    code = content[1] or ""
+    opts = resolveOptions(options, "raw")
+    printBefore(opts, code)
+    render(prepareCode(code, opts), opts)
+    return
+  ))
+  -- One raw handler for every music format, so that short names like `abc`
+  -- or `mei` do not collide with raw handlers of other packages.
+  self\registerRawHandler("music", ((options, content) ->
+    format = rawMusicFormat(options)
+    source = content[1] or ""
+    opts = resolveOptions(options, "raw")
+    code = convertToLilypond(source, format, opts)
+    printBefore(opts, code)
+    render(prepareCode(code, opts), opts)
+    return
+  ))
+  return
+
+-- Pure local functions, exposed for future unit tests.
+package._internals = {
+  shellquote: shellquote
+  hashString: hashString
+  versionAtLeast: versionAtLeast
+  splitList: splitList
+  expandHome: expandHome
+  astToSource: astToSource
+  parseSelection: parseSelection
+  optionEnabled: optionEnabled
+  normalizeOption: normalizeOption
+  resolveOptions: resolveOptions
+  formatFromPath: formatFromPath
+  commentOutBlocks: commentOutBlocks
+  filterNameAssignment: filterNameAssignment
+  neutralizeConvertedCode: neutralizeConvertedCode
+  sourcePrefix: sourcePrefix
+  lilypondSource: lilypondSource
+  prepareCode: prepareCode
+  layoutBlock: layoutBlock
+  fontsBlock: fontsBlock
+}
+
+return package

@@ -355,6 +355,13 @@ SILE_PATH=$PWD sile examples/demo.sil
 
 Le PDF produit est `examples/demo.pdf`.
 
+## Développement
+
+Le code du paquet s'écrit en [MoonScript](https://moonscript.org/) :
+`packages/lilypond/init.moon` est la source, et `packages/lilypond/init.lua`
+est généré par `make build` (ne jamais l'éditer à la main). `make check`
+vérifie que le Lua commité est à jour.
+
 ## Licence
 
 MIT, voir `LICENSE`.
