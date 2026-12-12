@@ -1052,3 +1052,52 @@ resolveOptions = (options, kind) ->
   opts.nocache = SU.boolean(opts["force-compilation"])
 
   return opts
+
+-- Wrap the code in a music expression (fragment) and/or \relative, as
+-- lyluatex does. Complete documents (\book, \header, \layout, \paper,
+-- \score) automatically disable both.
+prepareCode = (code, opts) ->
+  fragment = opts.fragment
+  if fragment == nil then fragment = opts.fragmentDefault
+  relative = opts.relative
+  if relative then fragment = true
+  if fragment and (code\find("\\book", 1, true) or code\find("\\header", 1, true) or code\find("\\layout", 1, true) or code\find("\\paper", 1, true) or code\find("\\score", 1, true))
+    SU.warn("Found something incompatible with fragment (or relative). Setting them to false.")
+    fragment = false
+    relative = false
+  if relative
+    octaves = ""
+    if relative < 0
+      for _ = -1, relative, -1
+        octaves = octaves .. ","
+    elseif relative > 0
+      for _ = 1, relative
+        octaves = octaves .. "'"
+    return ("\\relative c%s {%s}")\format(octaves, code)
+  elseif fragment
+    return "{" .. code .. "}"
+  return code
+
+-- lyluatex's verbatim/intertext/printfilename: print the LilyPond input (and
+-- optionally the file name or LilyPond version) before the score.
+printBefore = (opts, code, filename) ->
+  if opts.printfilename and filename
+    SILE.typesetter\leaveHmode()
+    SILE.call("code", {}, { filename })
+    SILE.typesetter\leaveHmode()
+    SILE.typesetter\pushVglue(SILE.types.node.vglue("6pt"))
+  if not opts.verbatim then return
+  if opts.addversion
+    version = lilypondVersion(opts.program)
+    if version
+      SILE.typesetter\typeset(("GNU LilyPond %d.%d.%d")\format(version[1], version[2], version[3]))
+  -- Partial printing, as in lyluatex: hide everything up to
+  -- "% begin verbatim" and after "% end verbatim".
+  shown = code\gsub(".*%%%s*begin verbatim", "")\gsub("%%%s*end verbatim.*", "")
+  SILE.typesetter\leaveHmode()
+  SILE.call("verbatim", {}, { shown })
+  if opts.intertext ~= ""
+    SILE.typesetter\leaveHmode()
+    SILE.typesetter\typeset(opts.intertext)
+    SILE.typesetter\leaveHmode()
+  return
