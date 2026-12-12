@@ -59,6 +59,8 @@ describe "versionAtLeast", ->
     assert.is_false T.versionAtLeast { 2, 25 }, 2, 25, 1
     assert.is_true T.versionAtLeast { 2, 25, 5 }, 2, 25
     assert.is_false T.versionAtLeast { 2 }, 2, 0, 1
+    assert.is_true T.versionAtLeast { 2, 24, 0 }, 2, 24
+    assert.is_true T.versionAtLeast { 2, 24 }, 2, 24
 
 describe "expandHome", ->
   it "développe le tilde initial", ->
