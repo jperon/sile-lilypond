@@ -16,6 +16,18 @@
         "aarch64-darwin"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      # Environnement Lua partagé par le devShell et les checks : busted pour
+      # les specs, moonscript pour `moonc`, penlight et lfs pour
+      # spec/helper.moon, luacov pour `make coverage`.
+      luaEnv =
+        pkgs:
+        pkgs.luajit.withPackages (ps: [
+          ps.busted
+          ps.luacov
+          ps.moonscript
+          ps.penlight
+          ps.luafilesystem
+        ]);
     in
     {
       packages = forAllSystems (
@@ -86,6 +98,8 @@
             pkgs.lilypond
             scoretk.packages.${pkgs.stdenv.hostPlatform.system}.default
             pkgs.poppler-utils
+            (luaEnv pkgs)
+            pkgs.gnumake
           ];
           shellHook = ''
             # SILE_PATH is ';'-separated: put the working tree first so that
@@ -117,6 +131,29 @@
           sile examples/demo.sil
           test -s examples/demo.pdf
           pdfinfo examples/demo.pdf
+          touch $out
+        '';
+
+        tests = pkgs.runCommand "sile-lilypond-tests" {
+          nativeBuildInputs = [ (luaEnv pkgs) ];
+        } ''
+          cp -r ${./.} src
+          chmod -R u+w src
+          cd src
+          export HOME=$TMPDIR
+          busted
+          touch $out
+        '';
+
+        generated = pkgs.runCommand "sile-lilypond-generated" {
+          nativeBuildInputs = [ (luaEnv pkgs) ];
+        } ''
+          cp -r ${./.} src
+          chmod -R u+w src
+          cd src
+          cp packages/lilypond/init.lua "$TMPDIR/init.lua.orig"
+          moonc packages/lilypond/init.moon
+          cmp packages/lilypond/init.lua "$TMPDIR/init.lua.orig"
           touch $out
         '';
       });
