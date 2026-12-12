@@ -1101,3 +1101,138 @@ printBefore = (opts, code, filename) ->
     SILE.typesetter\typeset(opts.intertext)
     SILE.typesetter\leaveHmode()
   return
+
+-- ---------------------------------------------------------------------------
+-- Package setup
+-- ---------------------------------------------------------------------------
+
+package._init = (options) =>
+  base._init(self, options)
+  self\loadPackage("image")
+  self\loadPackage("raiselower")
+  self\loadPackage("verbatim")
+  return
+
+package.declareSettings = =>
+  for _, spec in ipairs(OPTION_SPECS)
+    SILE.settings\declare {
+      parameter: "lilypond." .. spec.name
+      type: spec.type
+      default: spec.default
+      help: spec.help or ("LilyPond option " .. spec.name)
+    }
+  for alias, targetSpec in pairs(ALIASES)
+    target = targetSpec
+    spec = SPECS[target.name]
+    aliasDefault = nil
+    if target.negate
+      aliasDefault = spec.negatedValue or false
+    else
+      aliasDefault = spec.default
+    SILE.settings\declare {
+      parameter: "lilypond." .. alias
+      type: spec.type
+      default: aliasDefault
+      help: "Alias of lilypond." .. target.name
+      hook: (value) ->
+        if target.negate
+          if optionEnabled(value)
+            SILE.settings\set("lilypond." .. target.name, target.value)
+        else
+          SILE.settings\set("lilypond." .. target.name, value)
+        return
+    }
+  return
+
+package.registerCommands = =>
+  self\registerCommand("lilypond", ((options, content) ->
+    kind = content.id == "environment" and "environment" or "command"
+    opts = resolveOptions(options, kind)
+    code = astToSource(content)
+    printBefore(opts, code)
+    render(prepareCode(code, opts), opts)
+    return
+  ), "Typeset a LilyPond music fragment")
+
+  self\registerCommand("lilypondfile", ((options, content) ->
+    path = astToSource(content)\match("^%s*(.-)%s*$")
+    if path == ""
+      SU.error("\\lilypondfile requires a file path")
+    opts = resolveOptions(options, "file")
+    resolved = locateFile(path, opts.includepaths)
+    if not resolved
+      SU.error("Could not open LilyPond file: " .. path)
+    file = io.open(resolved, "r")
+    if not file
+      SU.error("Could not open LilyPond file: " .. path)
+    code = file\read("*a")
+    file\close()
+    opts.includedir = resolved\match("^(.*)/[^/]*$")
+    writeHeaders(opts, resolved)
+    printBefore(opts, code, resolved\match("[^/]*$"))
+    render(prepareCode(code, opts), opts)
+    return
+  ), "Typeset a LilyPond file")
+
+  self\registerCommand("musicfile", ((options, content) ->
+    path = astToSource(content)\match("^%s*(.-)%s*$")
+    if path == ""
+      SU.error("\\musicfile requires a file path")
+    format = options.format
+    if format == nil or format == "auto"
+      format = formatFromPath(path)
+    if not format
+      SU.error("Could not determine the music format of " .. path .. "; use format=abc, mei, musicxml, mxl, midi, mscz, mscx or ly")
+    opts = resolveOptions(options, "file")
+    resolved = locateFile(path, opts.includepaths)
+    if not resolved
+      SU.error("Could not open music file: " .. path)
+    source = readFile(resolved)
+    opts.includedir = resolved\match("^(.*)/[^/]*$")
+    code = convertToLilypond(source, format, opts)
+    writeHeaders(opts, resolved)
+    printBefore(opts, code, resolved\match("[^/]*$"))
+    render(prepareCode(code, opts), opts)
+    return
+  ), "Typeset a music file, converting it to LilyPond if needed")
+
+  self\registerCommand("abc", ((options, content) ->
+    source = astToSource(content)
+    opts = resolveOptions(options, "converted")
+    code = convertToLilypond(source, "abc", opts)
+    printBefore(opts, code)
+    render(prepareCode(code, opts), opts)
+    return
+  ), "Typeset a short ABC music fragment")
+
+  self\registerCommand("lilypondsetup", ((options, _) ->
+    keys = {}
+    for key in pairs(options)
+      keys[#keys + 1] = key
+    table.sort(keys)
+    for _, key in ipairs(keys)
+      name, value = normalizeOption(key, options[key])
+      if name and value ~= nil
+        if SILE.settings.declarations["lilypond." .. name]
+          SILE.settings\set("lilypond." .. name, value)
+        else
+          SU.warn("Unknown LilyPond setting: " .. key)
+    return
+  ), "Set global options for LilyPond scores")
+
+  -- lyluatex command names (see docs/options.md).
+  self\registerCommand("lily", ((options, content) ->
+    SILE.call("lilypond", options, content)
+    return
+  ), "Alias of \\lilypond")
+
+  self\registerCommand("includely", ((options, content) ->
+    SILE.call("lilypondfile", options, content)
+    return
+  ), "Alias of \\lilypondfile")
+
+  self\registerCommand("lysetup", ((options, content) ->
+    SILE.call("lilypondsetup", options, content)
+    return
+  ), "Alias of \\lilypondsetup")
+  return
