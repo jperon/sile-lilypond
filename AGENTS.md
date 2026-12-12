@@ -26,8 +26,9 @@ https://github.com/jperon/sile-lilypond
 - Nettoyage : `make clean` (supprime `tmp-ly/` et `examples/demo.pdf`).
 - Nix : `nix build`, `nix run . -- examples/demo.sil`, `nix develop`,
   `nix flake check` (compile `examples/demo.sil` et vérifie que le PDF existe).
-- Tests : uniquement des tests ciblés et courts (`make demo`,
-  `nix flake check`). Jamais de suite complète, d'arène ni de benchmark.
+- Tests unitaires : `make test` (busted, < 2 s, sans LilyPond ni SILE) ; à
+  lancer systématiquement. Intégration : `make test-integration` (compile
+  `examples/demo.sil`, lent), hors `make test`. Jamais d'arène ni de benchmark.
 
 ## Règles
 

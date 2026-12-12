@@ -362,6 +362,9 @@ Le code du paquet s'écrit en [MoonScript](https://moonscript.org/) :
 est généré par `make build` (ne jamais l'éditer à la main). `make check`
 vérifie que le Lua commité est à jour.
 
+Les tests unitaires (`spec/*_spec.moon`) se lancent avec `make test` : rapides,
+sans LilyPond ni SILE. `make test-integration` compile la démo complète.
+
 ## Licence
 
 MIT, voir `LICENSE`.
