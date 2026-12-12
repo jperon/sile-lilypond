@@ -29,6 +29,7 @@ https://github.com/jperon/sile-lilypond
 - Tests unitaires : `make test` (busted, < 2 s, sans LilyPond ni SILE) ; à
   lancer systématiquement. Intégration : `make test-integration` (compile
   `examples/demo.sil`, lent), hors `make test`. Jamais d'arène ni de benchmark.
+- Couverture : `make coverage` (busted -c + LuaCov, limité à packages/lilypond).
 
 ## Règles
 
