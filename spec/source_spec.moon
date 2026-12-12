@@ -189,6 +189,11 @@ describe "sourcePrefix", ->
     out = prefixFor { ["pass-fonts"]: true, program: "lp-src" }
     has out, '  #(define fonts (make-pango-font-tree "TestFont" "TestFont" "TestFont" (/ staff-height pt 20)))'
 
+  it "place aussi les polices dans le papier en fullpage", ->
+    versionOutputs["lp-src-fp"] = "GNU LilyPond 2.25.6\n"
+    out = prefixFor { fullpage: true, ["pass-fonts"]: true, program: "lp-src-fp" }
+    has out, '  property-defaults.fonts.serif = "TestFont"'
+
 describe "lilypondSource", ->
   it "colle le préfixe et le code", ->
     opts = T.resolveOptions {}, "file"

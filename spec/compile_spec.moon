@@ -8,6 +8,8 @@ before_each ->
   reset!
   pkg\registerCommands()
   pkg\registerRawHandlers()
+  lfs.mkdir "tmp"
+  lfs.mkdir tmpDir
 
 after_each ->
   if lfs.attributes(tmpDir, "mode") == "directory"
@@ -132,3 +134,134 @@ describe "lilypondsetup et alias", ->
     registeredCommands["includely"] {}, { "y" }
     registeredCommands["lysetup"] { insert: "systems" }, {}
     assert.same { "lilypond", "lilypondfile", "lilypondsetup" }, { calls[1].name, calls[2].name, calls[3].name }
+
+describe "compilation : cache et journal", ->
+  tmpNames = ->
+    [name for name in lfs.dir tmpDir when name ~= "." and name ~= ".."]
+
+  it "écrit le log LilyPond en mode debug", ->
+    external.handler = (cmd) ->
+      tmp = cmd\match "> '([^']*)' 2>&1$"
+      if tmp
+        file = io.open tmp, "w"
+        file\write "log lilypond"
+        file\close!
+      prefix = cmd\match "%-o '([^']*)'"
+      if prefix
+        file = io.open prefix .. "-1.pdf", "w"
+        file\write "%PDF"
+        file\close!
+      return true
+    registeredCommands["lilypond"] { tmpdir: tmpDir, debug: true }, { "c d" }
+    logs = [name for name in *tmpNames() when name\match "%.log$"]
+    assert.equal 1, #logs
+    file = io.open tmpDir .. "/" .. logs[1], "r"
+    assert.equal "log lilypond", file\read "*a"
+    file\close!
+
+  it "recompile quand le manifeste est périmé ou vide", ->
+    external.handler = makePdf!
+    registeredCommands["lilypond"] { tmpdir: tmpDir }, { "c d" }
+    assert.equal 1, #shellCommands
+    for name in *tmpNames()
+      os.remove tmpDir .. "/" .. name if name\match "%.pdf$"
+    registeredCommands["lilypond"] { tmpdir: tmpDir }, { "c d" }
+    assert.equal 2, #shellCommands
+    for name in *tmpNames()
+      if name\match "%.files$"
+        file = io.open tmpDir .. "/" .. name, "w"
+        file\close!
+    registeredCommands["lilypond"] { tmpdir: tmpDir }, { "c d" }
+    assert.equal 3, #shellCommands
+
+  it "signale un répertoire de cache impossible à créer", ->
+    lfs.mkdir "tmp"
+    lfs.mkdir tmpDir
+    writeFile tmpDir .. "/blocker", ""
+    ok, err = pcall -> registeredCommands["lilypond"] { tmpdir: tmpDir .. "/blocker/sub" }, { "c d" }
+    assert.is_false ok
+    assert.is_truthy err\find("Could not create directory", 1, true)
+
+describe "fichiers musicaux et ABC", ->
+  converterAndCompiler = ->
+    external.handler = (cmd) ->
+      if cmd\find "--from", 1, true
+        raw = cmd\match "%-o '([^']*)'"
+        file = io.open raw, "w"
+        file\write "music"
+        file\close!
+        return true
+      prefix = cmd\match "%-o '([^']*)'"
+      if prefix
+        file = io.open prefix .. "-1.pdf", "w"
+        file\close!
+        return true
+      return false
+
+  conversionCommands = ->
+    [cmd for cmd in *shellCommands when cmd\find("--from", 1, true)]
+
+  compileCommands = ->
+    [cmd for cmd in *shellCommands when cmd\find("-dbackend=eps", 1, true)]
+
+  it "compile un fichier musical en le convertissant", ->
+    versionOutputs["scoretk-m"] = "scoretk 0.2.1\n"
+    converterAndCompiler!
+    writeFile tmpDir .. "/tune.abc", "X:1"
+    registeredCommands["musicfile"] { tmpdir: tmpDir, converter: "scoretk-m" }, { tmpDir .. "/tune.abc" }
+    conversions = conversionCommands()
+    assert.equal 1, #conversions
+    cmd = conversions[1]\gsub " > '.*' 2>&1$", ""
+    src = cmd\match "'([^']*%.abc)'"
+    raw = cmd\match "%-o '([^']*)'"
+    assert.equal "'scoretk-m' '#{src}' --from abc --to ly -o '#{raw}'", cmd
+    assert.equal 1, #compileCommands()
+    assert.is_truthy compileCommands()[1]\find("-I '#{tmpDir}' -I './'", 1, true)
+
+  it "compile un fragment ABC", ->
+    versionOutputs["scoretk-c"] = "scoretk 0.2.1\n"
+    converterAndCompiler!
+    registeredCommands["abc"] { tmpdir: tmpDir, converter: "scoretk-c" }, { "X:1\nK:C\nC" }
+    assert.equal 1, #conversionCommands()
+    assert.equal 1, #compileCommands()
+
+  it "compile un bloc raw music en format ly", ->
+    external.handler = makePdf!
+    rawHandlers["music"] { tmpdir: tmpDir, format: "ly" }, { "c d" }
+    assert.equal 1, #shellCommands
+
+describe "\\musicfile", ->
+  it "signale un chemin manquant", ->
+    ok, err = pcall -> registeredCommands["musicfile"] {}, { "" }
+    assert.is_false ok
+    assert.is_truthy err\find("\\musicfile requires a file path", 1, true)
+
+  it "signale un format indéterminable", ->
+    ok, err = pcall -> registeredCommands["musicfile"] {}, { "x.zzz" }
+    assert.is_false ok
+    assert.is_truthy err\find("Could not determine the music format of x.zzz", 1, true)
+
+  it "signale un fichier introuvable", ->
+    ok, err = pcall -> registeredCommands["musicfile"] {}, { "absent.abc" }
+    assert.is_false ok
+    assert.is_truthy err\find("Could not open music file: absent.abc", 1, true)
+
+describe "\\lilypondfile", ->
+  it "signale un chemin manquant", ->
+    ok, err = pcall -> registeredCommands["lilypondfile"] {}, { "" }
+    assert.is_false ok
+    assert.is_truthy err\find("\\lilypondfile requires a file path", 1, true)
+
+  it "signale un fichier introuvable", ->
+    ok, err = pcall -> registeredCommands["lilypondfile"] {}, { "absent.ly" }
+    assert.is_false ok
+    assert.is_truthy err\find("Could not open LilyPond file: absent.ly", 1, true)
+
+  it "cherche dans les include paths", ->
+    lfs.mkdir "tmp"
+    lfs.mkdir tmpDir
+    lfs.mkdir tmpDir .. "/sub"
+    writeFile tmpDir .. "/sub/score.ly", "c d"
+    external.handler = makePdf!
+    registeredCommands["lilypondfile"] { tmpdir: tmpDir, includepaths: tmpDir .. "/sub" }, { "score.ly" }
+    assert.equal 1, #shellCommands
