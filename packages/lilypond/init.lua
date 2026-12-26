@@ -458,6 +458,17 @@ converterVersion = function(program)
   converterVersions[program] = version
   return version
 end
+local converterChecksums = { }
+local converterChecksum
+converterChecksum = function(program)
+  if converterChecksums[program] ~= nil then
+    return converterChecksums[program]
+  end
+  local ok, output = runCommand("cksum < \"$(command -v " .. shellquote(program) .. ")\"")
+  local checksum = ok and output:match("^%s*(%d+%s+%d+)") or "unknown"
+  converterChecksums[program] = checksum
+  return checksum
+end
 local commentOutBlock
 commentOutBlock = function(code, startpos, openpos)
   local depth = 0
@@ -553,6 +564,7 @@ convertToLilypond = function(source, format, opts)
     format,
     converter,
     version,
+    converterChecksum(program),
     mode,
     tostring(NEUTRALIZE_VERSION),
     "\0",
@@ -1765,6 +1777,7 @@ package._internals = {
   runCommand = runCommand,
   lilypondVersion = lilypondVersion,
   converterVersion = converterVersion,
+  converterChecksum = converterChecksum,
   readFile = readFile,
   imageDimensions = imageDimensions,
   fittedWidth = fittedWidth,

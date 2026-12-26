@@ -302,8 +302,8 @@ les seuls formats qu'ils lisent. Une erreur de conversion arrête la
 compilation avec la sortie du convertisseur.
 
 Le cache de conversion garde le `.ly` obtenu dans `tmpdir` : l'empreinte
-couvre le contenu source, le format et la version du convertisseur
-(`scoretk --version`), donc une conversion déjà faite n'est pas refaite
+couvre le contenu source, le format, la version du convertisseur
+(`scoretk --version`) et la somme de contrôle de son exécutable, donc une conversion déjà faite n'est pas refaite
 (`nocache=true` force la reconversion).
 
 Le `.ly` produit peut contenir son propre bloc `\paper` et sa propre taille de

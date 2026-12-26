@@ -170,6 +170,8 @@ SILE =
 
 shellCommands = {}
 versionOutputs = {}
+-- Sorties de cksum par programme ; à défaut, la commande échoue.
+checksumOutputs = {}
 -- Comportement des commandes non-version, réglé par les specs qui testent
 -- compile (aucun processus n'est réellement lancé).
 external = { handler: nil }
@@ -184,6 +186,15 @@ os.execute = (cmd) ->
       if file
         file\write(versionOutputs[program])
         file\close()
+    return true
+  program = cmd\match("^cksum < \"%$%(command %-v '([^']+)'%)\"")
+  if program
+    if checksumOutputs[program] == nil
+      return false
+    tmp = cmd\match("> '([^']*)'")
+    file = io.open(tmp, "w")
+    file\write(checksumOutputs[program])
+    file\close()
     return true
   if external.handler
     return external.handler(cmd)
@@ -266,6 +277,8 @@ reset = ->
     resolvedFiles[name] = nil
   for program in pairs versionOutputs
     versionOutputs[program] = nil
+  for program in pairs checksumOutputs
+    checksumOutputs[program] = nil
   for name in pairs settingsValues
     settingsValues[name] = nil
   settingsValues["font.size"] = 12
@@ -295,6 +308,7 @@ _G.registeredCommands = registeredCommands
 _G.rawHandlers = rawHandlers
 _G.shellCommands = shellCommands
 _G.versionOutputs = versionOutputs
+_G.checksumOutputs = checksumOutputs
 _G.external = external
 _G.calls = calls
 _G.typesetterCalls = typesetterCalls

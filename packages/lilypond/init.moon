@@ -399,8 +399,7 @@ readFile = (path) ->
   file\close()
   return content, resolved
 
--- Version of a converter program, used in the conversion cache key: a new
--- scoretk build must not reuse the .ly files produced by the previous one.
+-- Version of a converter program, used in the conversion cache key.
 converterVersions = {}
 converterVersion = (program) ->
   if converterVersions[program] ~= nil
@@ -409,6 +408,18 @@ converterVersion = (program) ->
   version = ok and output\match("(%d+%.%d+%.%d+)") or "unknown"
   converterVersions[program] = version
   return version
+
+-- Checksum of the converter's executable, also in the cache key: a new
+-- scoretk build must not reuse the .ly files produced by the previous one,
+-- and its version number stays the same from one build to the next.
+converterChecksums = {}
+converterChecksum = (program) ->
+  if converterChecksums[program] ~= nil
+    return converterChecksums[program]
+  ok, output = runCommand("cksum < \"$(command -v " .. shellquote(program) .. ")\"")
+  checksum = ok and output\match("^%s*(%d+%s+%d+)") or "unknown"
+  converterChecksums[program] = checksum
+  return checksum
 
 -- Comment out a balanced block starting at `start` (position of the opening
 -- text, whose first `{` is at `openpos`). Keeps line numbers by prefixing
@@ -483,7 +494,8 @@ neutralizeConvertedCode = (code, opts, source) ->
   return code
 
 -- Convert `source` in `format` to LilyPond, using the converted file cache:
--- the key covers the source, the format, the converter and its version.
+-- the key covers the source, the format, the converter, its version and the
+-- checksum of its executable.
 convertToLilypond = (source, format, opts) ->
   if format == "ly"
     return source
@@ -502,7 +514,7 @@ convertToLilypond = (source, format, opts) ->
   version = converterVersion(program)
   mode = opts.insert == "inline" and "inline" or "block"
   digest = hashString(table.concat({
-    "music-format", format, converter, version, mode,
+    "music-format", format, converter, version, converterChecksum(program), mode,
     tostring(NEUTRALIZE_VERSION), "\0", source,
   }, "\0"))
   lyfile = opts.tmpdir .. "/conv-" .. digest .. ".ly"
@@ -1312,6 +1324,7 @@ package._internals = {
   runCommand: runCommand
   lilypondVersion: lilypondVersion
   converterVersion: converterVersion
+  converterChecksum: converterChecksum
   readFile: readFile
   imageDimensions: imageDimensions
   fittedWidth: fittedWidth

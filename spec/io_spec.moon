@@ -29,7 +29,7 @@ stripRedirect = (cmd) ->
   cmd\gsub " > '.*' 2>&1$", ""
 
 conversionCommands = ->
-  [cmd for cmd in *shellCommands when not cmd\match "%-%-version"]
+  [cmd for cmd in *shellCommands when not (cmd\match("%-%-version") or cmd\match("^cksum "))]
 
 converted = { success: true, code: "" }
 
@@ -93,6 +93,16 @@ describe "converterVersion", ->
     versionOutputs["tool-nov"] = "aucune version\n"
     assert.equal "unknown", T.converterVersion "tool-nov"
 
+describe "converterChecksum", ->
+  it "lit la somme de contrôle de l'exécutable et la garde", ->
+    checksumOutputs["tool-c"] = "123456 789\n"
+    assert.equal "123456 789", T.converterChecksum "tool-c"
+    assert.equal "123456 789", T.converterChecksum "tool-c"
+    assert.equal 1, #shellCommands
+
+  it "renvoie unknown quand l'exécutable est illisible", ->
+    assert.equal "unknown", T.converterChecksum "tool-noc"
+
 describe "lilypondVersion", ->
   it "lit la version de LilyPond et la cache", ->
     versionOutputs["lp-v"] = "GNU LilyPond 2.25.6\n"
@@ -143,6 +153,23 @@ describe "convertToLilypond", ->
     assert.equal 1, #conversionCommands()
     -- sans cache : reconvertit
     T.convertToLilypond "X:1\nabc", "abc", { tmpdir: tmpDir, converter: "scoretk-a", insert: "systems", nocache: true }
+    assert.equal 2, #conversionCommands()
+
+  it "ne réutilise pas le cache d'un autre exécutable de même version", ->
+    converted.success = true
+    converted.code = "music"
+    installConverter!
+    -- Le nom du convertisseur est dans la clé : on compare donc deux
+    -- chargements du paquet, avec le même nom et des sommes différentes.
+    convertWith = (checksum) ->
+      versionOutputs["scoretk-k"] = "scoretk 0.1.0\n"
+      checksumOutputs["scoretk-k"] = checksum
+      fresh = dofile("packages/lilypond/init.lua")._internals
+      fresh.convertToLilypond "abc", "abc", { tmpdir: tmpDir, converter: "scoretk-k", insert: "systems" }
+    convertWith "1 10\n"
+    convertWith "1 10\n"
+    assert.equal 1, #conversionCommands()
+    convertWith "2 10\n"
     assert.equal 2, #conversionCommands()
 
   it "utilise abc2ly avec converter=lilypond", ->
