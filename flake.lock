@@ -100,11 +100,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1795987119,
-        "narHash": "sha256-Pu0qThbSgcTR+74GnGvOKiMkYXROJZsdctzZzx77Sl4=",
+        "lastModified": 1798306746,
+        "narHash": "sha256-JRha4+41QpT+MJ4Ye/1UA4GwFVZI+pbyufhG5kFgNso=",
         "owner": "jperon",
         "repo": "scoretk",
-        "rev": "ed59e0c3195769f6f8e744e83bb7d7124c01ae58",
+        "rev": "96381898bfb73749a368e7d3e6967b7565b04a49",
         "type": "github"
       },
       "original": {
